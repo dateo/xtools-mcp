@@ -19,6 +19,14 @@ ARG XTOOL_VERSION=1.24.0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl squashfs-tools libimobiledevice-utils ideviceinstaller zip unzip \
  && rm -rf /var/lib/apt/lists/*
+# Apple Root CA, which Linux CA bundles leave out: go-ios asks
+# gs.apple.com (signed by it) to personalize the developer disk image.
+# SHA-256 B0:B1:73:0E:CB:C7:FF:45:05:14:2C:49:F1:29:5E:6E:DA:6B:CA:ED:7E:2C:68:C5:BE:91:B5:A1:10:01:F0:24
+COPY certs/apple-root-ca.crt /usr/local/share/ca-certificates/apple-root-ca.crt
+RUN set -eux; \
+    test "$(openssl x509 -in /usr/local/share/ca-certificates/apple-root-ca.crt -noout -fingerprint -sha256)" = \
+      "sha256 Fingerprint=B0:B1:73:0E:CB:C7:FF:45:05:14:2C:49:F1:29:5E:6E:DA:6B:CA:ED:7E:2C:68:C5:BE:91:B5:A1:10:01:F0:24"; \
+    update-ca-certificates
 # The AppImage's file system unpacked without running the AppImage: no
 # FUSE, and it works under emulation (multi-arch builds) too. The squashfs
 # starts where the ELF runtime ends: e_shoff + e_shentsize * e_shnum.
