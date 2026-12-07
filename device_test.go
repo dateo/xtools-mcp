@@ -101,6 +101,10 @@ func deviceServer(t *testing.T) (*mcp.ClientSession, *fakePhone, string) {
 		t.Fatal(err)
 	}
 	s := newServer(cfg)
+	if s.settle != 500*time.Millisecond {
+		t.Fatalf("settle %s", s.settle)
+	}
+	s.settle = 0
 	f := &fakePhone{procs: []process{
 		{1, "file:///usr/libexec/backboardd"},
 		{42, "file:///private/var/containers/Bundle/Application/AB-CD/Example.app/Example"},

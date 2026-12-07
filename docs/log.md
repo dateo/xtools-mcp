@@ -10,6 +10,8 @@ generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
 
 # Change log of the documentation
 
+- 2026-12-07: `tap`, `swipe` and `press_button` wait half a second before
+  returning; device control needs the iOS disk image of the phone for input.
 - 2026-12-07: Input through go-ios: `tap`, `swipe`, `press_button` and
   `set_pasteboard`; `screenshot` returns the screen's size.
 - 2026-12-07: Device control through go-ios: `screenshot`, `kill`, and
