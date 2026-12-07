@@ -93,14 +93,14 @@ type goIOS struct {
 
 	mu      sync.Mutex
 	entries map[string]ios.DeviceEntry // per device, for its current tunnel
-	mounted map[string]bool            // per tunnel address
+	mounted map[string]string          // per tunnel address: which image
 }
 
 const tunnelWait = 30 * time.Second
 
 func newGoIOS(dc *DeviceControl) *goIOS {
 	return &goIOS{dir: dc.StateDir, ddiDir: dc.DDIDir, port: dc.TunnelPort,
-		entries: map[string]ios.DeviceEntry{}, mounted: map[string]bool{}}
+		entries: map[string]ios.DeviceEntry{}, mounted: map[string]string{}}
 }
 
 func (g *goIOS) start() error {
@@ -163,27 +163,55 @@ func (g *goIOS) device(ctx context.Context, udid string) (ios.DeviceEntry, error
 	d.UserspaceTUN = true
 	d.UserspaceTUNHost = "localhost"
 	d.UserspaceTUNPort = t.UserspaceTUNPort
-	rsd, err := ios.NewWithAddrPortDevice(t.Address, t.RsdPort, d)
+	d.Address = t.Address
+	if err := discover(&d, t); err != nil {
+		return ios.DeviceEntry{}, err
+	}
+	if _, ok := g.mounted[t.Address]; !ok {
+		which, err := g.mountDDI(d)
+		if err != nil {
+			return ios.DeviceEntry{}, err
+		}
+		g.mounted[t.Address] = which
+		// The image brings its own services, on new ports.
+		if err := discover(&d, t); err != nil {
+			return ios.DeviceEntry{}, err
+		}
+	}
+	g.entries[udid] = d
+	return d, nil
+}
+
+// discover lists the services the device offers over its tunnel.
+func discover(d *ios.DeviceEntry, t tunnel.Tunnel) error {
+	rsd, err := ios.NewWithAddrPortDevice(t.Address, t.RsdPort, *d)
 	if err != nil {
-		return ios.DeviceEntry{}, fmt.Errorf("service discovery on %s: %w", udid, err)
+		return fmt.Errorf("service discovery on %s: %w", t.Udid, err)
 	}
 	defer rsd.Close()
 	// Not HandshakeAsHost: the tunnel manager announced the host already,
 	// and a second announcement moves the device's services (iOS 27.2).
 	services, err := rsd.Handshake()
 	if err != nil {
-		return ios.DeviceEntry{}, fmt.Errorf("service discovery on %s: %w", udid, err)
+		return fmt.Errorf("service discovery on %s: %w", t.Udid, err)
 	}
-	d.Address = t.Address
 	d.Rsd = services
-	if !g.mounted[t.Address] {
-		if err := g.mountDDI(d); err != nil {
-			return ios.DeviceEntry{}, err
-		}
-		g.mounted[t.Address] = true
+	return nil
+}
+
+// ddiStatus says which developer disk image each tunnel mounted.
+func (g *goIOS) ddiStatus() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.mounted) == 0 {
+		return "not mounted yet (on the first device call)"
 	}
-	g.entries[udid] = d
-	return d, nil
+	var out []string
+	for _, which := range g.mounted {
+		out = append(out, which)
+	}
+	sort.Strings(out)
+	return strings.Join(out, "; ")
 }
 
 // mountDDI mounts the developer disk image. A personalized image in
@@ -191,33 +219,33 @@ func (g *goIOS) device(ctx context.Context, udid string) (ios.DeviceEntry, error
 // iOS_DDI.dmg) is mounted in place of any other one: touch input needs
 // the one of the phone's iOS. Without one, an image already mounted
 // (Xcode's, or ours from before) is kept, else go-ios downloads one.
-func (g *goIOS) mountDDI(d ios.DeviceEntry) error {
+func (g *goIOS) mountDDI(d ios.DeviceEntry) (string, error) {
 	if p, ok := personalizedDDI(g.ddiDir); ok {
 		if err := imagemounter.MountImage(d, p); err != nil {
-			return fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
+			return "", fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
 		}
-		return nil
+		return p, nil
 	}
 	m, err := imagemounter.NewImageMounter(d)
 	if err != nil {
-		return fmt.Errorf("developer disk image: %w", err)
+		return "", fmt.Errorf("developer disk image: %w", err)
 	}
 	images, err := m.ListImages()
 	m.Close()
 	if err != nil {
-		return fmt.Errorf("developer disk image: %w", err)
+		return "", fmt.Errorf("developer disk image: %w", err)
 	}
 	if len(images) > 0 {
-		return nil
+		return fmt.Sprintf("one mounted before (none in %s)", g.ddiDir), nil
 	}
 	p, err := imagemounter.DownloadImageFor(d, g.ddiDir)
 	if err != nil {
-		return fmt.Errorf("developer disk image: no image in %s and the download failed: %w", g.ddiDir, err)
+		return "", fmt.Errorf("developer disk image: no image in %s and the download failed: %w", g.ddiDir, err)
 	}
 	if err := imagemounter.MountImage(d, p); err != nil {
-		return fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
+		return "", fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
 	}
-	return nil
+	return p + " (downloaded)", nil
 }
 
 // personalizedDDI finds a Restore folder with a BuildManifest.plist in

@@ -225,7 +225,10 @@ func (s *Server) status(ctx context.Context, req *mcp.CallToolRequest, _ struct{
 		fmt.Fprintf(&b, "%s: %v\n", filepath.Base(t), err == nil)
 	}
 	if dc := s.cfg.DeviceControl; dc != nil {
-		fmt.Fprintf(&b, "Device control: on (screenshot, launch, kill); other apps launch may start: %s\n", orDash(strings.Join(dc.BundleIDs, ", ")))
+		fmt.Fprintf(&b, "Device control: on; other apps launch may start: %s\n", orDash(strings.Join(dc.BundleIDs, ", ")))
+		if d, ok := s.phone.(interface{ ddiStatus() string }); ok {
+			fmt.Fprintf(&b, "Developer disk image: %s\n", d.ddiStatus())
+		}
 	} else {
 		b.WriteString("Device control: off\n")
 	}
