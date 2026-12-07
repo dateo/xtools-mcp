@@ -4,8 +4,8 @@ title: "Troubleshooting"
 description: "Symptoms of a failing build, install, launch or log read, their likely causes and what to do."
 status: stable
 tags: [runbook, troubleshooting]
-timestamp: "2026-12-07T07:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+timestamp: "2026-12-07T08:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-07T08:00:00Z }
 ---
 
 # Troubleshooting
@@ -17,7 +17,10 @@ generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
 | Hint: the iOS SDK is missing | No Darwin SDK | `xtool sdk install <Xcode.xip>` (in Docker, see [Run in Docker](how-to/docker.md#one-time-setup)) |
 | Hint: sign in | xtool has no account | [Sign in to Apple](how-to/sign-in.md) |
 | Hint: a certificate must be revoked | The team has too many development certificates | Run `xtool dev run` once in a terminal and answer the question |
-| Installed, but not launched | Developer Mode is off, or the bundle ID was not found | Turn on Developer Mode; install `ideviceinstaller` or set `installed_bundle_id` |
+| Installed, but not launched | Developer Mode is off, the bundle ID was not found, or the iOS version needs the developer disk image, which xtool does not mount | Turn on Developer Mode (Settings › Privacy & Security, then restart); install `ideviceinstaller` or set `installed_bundle_id`; otherwise start the app on the phone and use `logs` |
+| "error: no such SDK" or the build cannot find `darwin` | The SDK is missing or was built for another Swift | `swift sdk list` must show `darwin`; install the SDK again from the Xcode version your xtool expects |
+| The service cannot find `swift` or `xtool` | systemd does not read your shell profile | Set `Environment=PATH=…` in the unit, see [Install on a host](how-to/install.md#step-7-run-the-server-as-a-service) |
+| The app expires after 7 days | Signed with a free Apple ID | Run it again, or use a paid membership and an API key |
 | `logs` returns no lines | Wrong process name, or the app logs nothing in that time | Check `process`; use `launch: true` to catch the start; try `all_processes` with a `match` |
 | "busy: build … since …" | Another build or run is going on | Wait; the call that started it gets the result |
 | The client gives up during a build | Its tool timeout is shorter than the build | Raise it (Claude Code: `MCP_TOOL_TIMEOUT`) |

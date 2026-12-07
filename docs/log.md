@@ -4,11 +4,15 @@ title: "Change log of the documentation"
 description: "The changes to this documentation bundle, newest first."
 status: stable
 tags: [reference, history]
-timestamp: "2026-12-07T07:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+timestamp: "2026-12-07T08:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-07T08:00:00Z }
 ---
 
 # Change log of the documentation
 
+- 2026-12-07: The how-tos in detail: every step with a check, the
+  Swift 6.4 and Xcode 27.1 that xtool 1.24 needs, the App Manager role for
+  API keys, systemd and firewall, compose files, updating, backing up and
+  removing. Launching on a recent iOS and app extensions corrected.
 - 2026-12-07: First bundle for v0.1.0 (overview, architecture, install,
   Docker, sign-in, tools, configuration, troubleshooting).

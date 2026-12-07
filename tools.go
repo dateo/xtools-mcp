@@ -64,7 +64,7 @@ func (s *Server) mcp(version string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "xtools-mcp", Version: version}, &mcp.ServerOptions{
 		Instructions: "Builds and runs the configured xtool (SwiftPM) iOS projects on the iPhone attached to the host. " +
 			"Tools take a project name from the status tool, never a path. One build at a time. " +
-			"xtool builds have no app extensions and no entitlements.",
+			"If launch fails on a recent iOS, ask the user to start the app on the phone and read the logs.",
 	})
 	no := false
 	yes := true
@@ -534,7 +534,7 @@ func (s *Server) launchApp(ctx context.Context, p *Project, udid string) (string
 	if r.Err != nil || r.Exit != 0 {
 		out := tail(r.Output, 10)
 		if strings.Contains(out, "Launch failed") || strings.Contains(out, "debugserver") || strings.Contains(strings.ToLower(out), "developer disk image") {
-			out += "\n(launching needs Developer Mode on the phone and, before iOS 17, the developer disk image mounted)"
+			out += "\n(launching needs Developer Mode on the phone and the developer disk image, which xtool does not mount; on a recent iOS, start the app on the phone and use logs)"
 		}
 		return "", fmt.Errorf("launch %s failed (%s):\n%s", id, exitText(r), out)
 	}
