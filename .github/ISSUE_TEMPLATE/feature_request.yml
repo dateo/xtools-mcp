@@ -1,0 +1,16 @@
+name: Feature request
+description: Propose a new tool or a change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The task the agent or you cannot do today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Proposal
+      description: How it could work. Tools take a project name and fixed options, never a path or a command.

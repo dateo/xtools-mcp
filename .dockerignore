@@ -1,0 +1,7 @@
+.git
+dist
+docs
+.github
+contrib
+compose.example.yaml
+*.md

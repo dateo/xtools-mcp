@@ -1,0 +1,616 @@
+/*
+ * Copyright (c) 2026 Noah Zeumer
+ *
+ * Project: xtools-mcp
+ * Created: 2026-12-07
+ * Updated: 2026-12-07
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	buildTimeout  = 45 * time.Minute
+	deviceTimeout = 2 * time.Minute
+	maxErrors     = 60
+	tailLines     = 60
+	maxLogSeconds = 120
+	maxLogBytes   = 64 << 10
+)
+
+// Server holds the configuration and allows one xtool job at a time: two
+// builds of the same package would fight over .build.
+type Server struct {
+	cfg  *Config
+	job  sync.Mutex
+	busy atomic.Value // string: what runs now
+}
+
+func newServer(cfg *Config) *Server {
+	s := &Server{cfg: cfg}
+	s.busy.Store("")
+	return s
+}
+
+func (s *Server) mcp(version string) *mcp.Server {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "xtools-mcp", Version: version}, &mcp.ServerOptions{
+		Instructions: "Builds and runs the configured xtool (SwiftPM) iOS projects on the iPhone attached to the host. " +
+			"Tools take a project name from the status tool, never a path. One build at a time. " +
+			"xtool builds have no app extensions and no entitlements.",
+	})
+	no := false
+	yes := true
+	mcp.AddTool(srv, &mcp.Tool{Name: "status", Description: "The configured projects, the connected devices, and whether xtool is set up (SDK, sign-in) and idevicesyslog/ideviceinstaller are there.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.status)
+	mcp.AddTool(srv, &mcp.Tool{Name: "build", Description: "Compile a project with `xtool dev build` (no signing, no device). Returns the compiler errors and the end of the output; build_log has the rest.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no}}, s.build)
+	mcp.AddTool(srv, &mcp.Tool{Name: "run", Description: "Build, sign and install a project on the device with `xtool dev run`, then launch it. Signing uses the Apple ID xtool is signed in with on the host.",
+		Annotations: &mcp.ToolAnnotations{OpenWorldHint: &yes}}, s.runApp)
+	mcp.AddTool(srv, &mcp.Tool{Name: "launch", Description: "Launch a project's installed app on the device.",
+		Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.launch)
+	mcp.AddTool(srv, &mcp.Tool{Name: "logs", Description: "Read the device log of a project's app process for some seconds (idevicesyslog), optionally launching the app first to catch its start.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.logs)
+	mcp.AddTool(srv, &mcp.Tool{Name: "build_log", Description: "Lines of the full output of a project's last build or run, optionally only those matching a text.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.buildLog)
+	mcp.AddTool(srv, &mcp.Tool{Name: "uninstall", Description: "Remove a project's app from the device, with all its data (a pairing, keys). Needs confirm set to the project name.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no}}, s.uninstall)
+	return srv
+}
+
+// MARK: Inputs
+
+type projectIn struct {
+	Project string `json:"project" jsonschema:"the project name, as the status tool lists it"`
+}
+
+type buildIn struct {
+	Project       string `json:"project" jsonschema:"the project name"`
+	Configuration string `json:"configuration,omitempty" jsonschema:"debug (default) or release"`
+}
+
+type runIn struct {
+	Project       string `json:"project" jsonschema:"the project name"`
+	Configuration string `json:"configuration,omitempty" jsonschema:"debug (default) or release"`
+	UDID          string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+	NoLaunch      bool   `json:"no_launch,omitempty" jsonschema:"install only, do not launch"`
+}
+
+type deviceIn struct {
+	Project string `json:"project" jsonschema:"the project name"`
+	UDID    string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+}
+
+type logsIn struct {
+	Project string `json:"project" jsonschema:"the project name"`
+	UDID    string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+	Seconds int    `json:"seconds,omitempty" jsonschema:"how long to read, 1 to 120 (default 15)"`
+	Match   string `json:"match,omitempty" jsonschema:"only lines containing this text"`
+	Launch  bool   `json:"launch,omitempty" jsonschema:"launch the app after the log is open, to catch its start"`
+	All     bool   `json:"all_processes,omitempty" jsonschema:"every process, not only the app's (use with match)"`
+}
+
+type buildLogIn struct {
+	Project string `json:"project" jsonschema:"the project name"`
+	Match   string `json:"match,omitempty" jsonschema:"only lines containing this text"`
+	From    int    `json:"from,omitempty" jsonschema:"first line, 1-based (default: the last 200 lines)"`
+	Lines   int    `json:"lines,omitempty" jsonschema:"how many lines, up to 500 (default 200)"`
+}
+
+type uninstallIn struct {
+	Project string `json:"project" jsonschema:"the project name"`
+	UDID    string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+	Confirm string `json:"confirm" jsonschema:"the project name again, to confirm"`
+}
+
+// MARK: Tools
+
+func (s *Server) status(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+	var b strings.Builder
+	b.WriteString("Projects:\n")
+	for _, n := range s.cfg.names() {
+		p := s.cfg.Projects[n]
+		fmt.Fprintf(&b, "- %s: %s (bundle ID %s, process %s)\n", n, p.Path, p.BundleID, orDash(p.Process))
+	}
+	if j := s.busy.Load().(string); j != "" {
+		fmt.Fprintf(&b, "\nBusy: %s\n", j)
+	}
+	if _, err := exec.LookPath(s.cfg.Xtool); err != nil {
+		fmt.Fprintf(&b, "\nxtool: not found (%s)\n", s.cfg.Xtool)
+		return text(b.String()), nil, nil
+	}
+	sdk := run(ctx, "", 30*time.Second, nil, s.cfg.Xtool, "sdk", "status")
+	fmt.Fprintf(&b, "\nxtool sdk status:\n%s\n", strings.TrimSpace(sdk.Output))
+	// Only whether it is signed in: the status names the Apple ID.
+	auth := run(ctx, "", 30*time.Second, nil, s.cfg.Xtool, "auth", "status")
+	signedIn := auth.Exit == 0 && strings.HasPrefix(strings.TrimSpace(auth.Output), "Logged in")
+	fmt.Fprintf(&b, "Signed in to Apple Developer Services: %v\n", signedIn)
+	for _, t := range []string{s.cfg.Syslog, s.cfg.Installer} {
+		_, err := exec.LookPath(t)
+		fmt.Fprintf(&b, "%s: %v\n", filepath.Base(t), err == nil)
+	}
+	devs, err := s.devices(ctx)
+	if err != nil {
+		fmt.Fprintf(&b, "\nDevices: %v\n", err)
+	} else if len(devs) == 0 {
+		b.WriteString("\nDevices: none connected\n")
+	} else {
+		b.WriteString("\nDevices:\n")
+		for _, d := range devs {
+			fmt.Fprintf(&b, "- %s [%s]: %s\n", d.Name, d.Conn, d.UDID)
+		}
+	}
+	return text(b.String()), nil, nil
+}
+
+func (s *Server) build(ctx context.Context, req *mcp.CallToolRequest, in buildIn) (*mcp.CallToolResult, any, error) {
+	p, err := s.cfg.project(in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	conf, err := configuration(in.Configuration)
+	if err != nil {
+		return nil, nil, err
+	}
+	unlock, err := s.lock("build " + in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
+	r := s.xtool(ctx, req, in.Project, p.Path, buildTimeout, "dev", "build", "--configuration", conf)
+	return s.report(in.Project, "build", r), nil, nil
+}
+
+func (s *Server) runApp(ctx context.Context, req *mcp.CallToolRequest, in runIn) (*mcp.CallToolResult, any, error) {
+	p, err := s.cfg.project(in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	conf, err := configuration(in.Configuration)
+	if err != nil {
+		return nil, nil, err
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	unlock, err := s.lock("run " + in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
+	r := s.xtool(ctx, req, in.Project, p.Path, buildTimeout, "dev", "run", "--configuration", conf, "--udid", udid)
+	res := s.report(in.Project, "run", r)
+	if r.Exit != 0 || r.Err != nil || in.NoLaunch {
+		return res, nil, nil
+	}
+	msg, lerr := s.launchApp(ctx, p, udid)
+	if lerr != nil {
+		res.Content = append(res.Content, &mcp.TextContent{Text: "Installed, but not launched: " + lerr.Error()})
+	} else {
+		res.Content = append(res.Content, &mcp.TextContent{Text: msg})
+	}
+	return res, nil, nil
+}
+
+func (s *Server) launch(ctx context.Context, req *mcp.CallToolRequest, in deviceIn) (*mcp.CallToolResult, any, error) {
+	p, err := s.cfg.project(in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	msg, err := s.launchApp(ctx, p, udid)
+	if err != nil {
+		return nil, nil, err
+	}
+	return text(msg), nil, nil
+}
+
+func (s *Server) logs(ctx context.Context, req *mcp.CallToolRequest, in logsIn) (*mcp.CallToolResult, any, error) {
+	p, err := s.cfg.project(in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	if in.Seconds == 0 {
+		in.Seconds = 15
+	}
+	if in.Seconds < 1 || in.Seconds > maxLogSeconds {
+		return nil, nil, fmt.Errorf("seconds must be 1 to %d", maxLogSeconds)
+	}
+	if !in.All && p.Process == "" {
+		return nil, nil, fmt.Errorf("project %q has no process name; set process in the config, or use all_processes with match", in.Project)
+	}
+	if in.All && in.Match == "" {
+		return nil, nil, fmt.Errorf("all_processes needs match: the whole device log is too much")
+	}
+	if _, err := exec.LookPath(s.cfg.Syslog); err != nil {
+		return nil, nil, fmt.Errorf("idevicesyslog not found (%s): install libimobiledevice-utils on the host", s.cfg.Syslog)
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	args := []string{"-u", udid, "--no-colors"}
+	if !in.All {
+		args = append(args, "-p", p.Process)
+	}
+	if in.Match != "" {
+		args = append(args, "-m", in.Match)
+	}
+	var (
+		mu    sync.Mutex
+		lines []string
+		size  int
+		cut   bool
+	)
+	collect := func(l string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.HasPrefix(l, "[connected") || strings.HasPrefix(l, "[disconnected") {
+			return
+		}
+		if size+len(l) > maxLogBytes {
+			cut = true
+			return
+		}
+		size += len(l) + 1
+		lines = append(lines, l)
+	}
+	var launchNote string
+	done := make(chan struct{})
+	if in.Launch {
+		go func() {
+			defer close(done)
+			time.Sleep(1500 * time.Millisecond) // the log first
+			if msg, err := s.launchApp(ctx, p, udid); err != nil {
+				launchNote = "Launch failed: " + err.Error()
+			} else {
+				launchNote = msg
+			}
+		}()
+	} else {
+		close(done)
+	}
+	r := run(ctx, "", time.Duration(in.Seconds)*time.Second, collect, s.cfg.Syslog, args...)
+	<-done
+	if r.Err != nil && r.Err.Error() != fmt.Sprintf("timed out after %s", time.Duration(in.Seconds)*time.Second) {
+		return nil, nil, fmt.Errorf("idevicesyslog: %v", r.Err)
+	}
+	if r.Err == nil && r.Exit != 0 {
+		return nil, nil, fmt.Errorf("idevicesyslog ended with %d:\n%s", r.Exit, tail(r.Output, 20))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var b strings.Builder
+	if launchNote != "" {
+		b.WriteString(launchNote + "\n")
+	}
+	fmt.Fprintf(&b, "%d log lines in %ds", len(lines), in.Seconds)
+	if cut {
+		fmt.Fprintf(&b, " (cut at %d KiB; narrow it with match)", maxLogBytes>>10)
+	}
+	b.WriteString(":\n" + strings.Join(lines, "\n"))
+	return text(b.String()), nil, nil
+}
+
+func (s *Server) buildLog(ctx context.Context, req *mcp.CallToolRequest, in buildLogIn) (*mcp.CallToolResult, any, error) {
+	if _, err := s.cfg.project(in.Project); err != nil {
+		return nil, nil, err
+	}
+	data, err := os.ReadFile(s.logPath(in.Project))
+	if os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("no build of %q yet", in.Project)
+	} else if err != nil {
+		return nil, nil, err
+	}
+	all := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	type numbered struct {
+		n int
+		s string
+	}
+	var sel []numbered
+	for i, l := range all {
+		if in.Match == "" || strings.Contains(l, in.Match) {
+			sel = append(sel, numbered{i + 1, l})
+		}
+	}
+	n := in.Lines
+	if n <= 0 || n > 500 {
+		n = 200
+	}
+	start := len(sel) - n
+	if in.From > 0 {
+		start = 0
+		for start < len(sel) && sel[start].n < in.From {
+			start++
+		}
+	}
+	start = max(start, 0)
+	end := min(start+n, len(sel))
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d lines in the log, %d selected, showing %d:\n", len(all), len(sel), end-start)
+	for _, x := range sel[start:end] {
+		fmt.Fprintf(&b, "%5d  %s\n", x.n, x.s)
+	}
+	return text(b.String()), nil, nil
+}
+
+func (s *Server) uninstall(ctx context.Context, req *mcp.CallToolRequest, in uninstallIn) (*mcp.CallToolResult, any, error) {
+	p, err := s.cfg.project(in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	if in.Confirm != in.Project {
+		return nil, nil, fmt.Errorf("set confirm to %q to remove the app and its data", in.Project)
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	id, err := s.installedID(ctx, p, udid)
+	if err != nil {
+		return nil, nil, err
+	}
+	r := run(ctx, "", deviceTimeout, nil, s.cfg.Xtool, "uninstall", "--udid", udid, id)
+	if r.Err != nil || r.Exit != 0 {
+		return nil, nil, fmt.Errorf("uninstall %s failed (%s):\n%s", id, exitText(r), tail(r.Output, 20))
+	}
+	return text("Removed " + id + " from " + udid), nil, nil
+}
+
+// MARK: Helpers
+
+func (s *Server) lock(what string) (func(), error) {
+	if !s.job.TryLock() {
+		return nil, fmt.Errorf("busy: %s; try again when it is done", s.busy.Load().(string))
+	}
+	s.busy.Store(fmt.Sprintf("%s (since %s)", what, time.Now().Format("15:04:05")))
+	return func() { s.busy.Store(""); s.job.Unlock() }, nil
+}
+
+// xtool runs an xtool command in a project, keeps its whole output in the
+// state dir, and reports progress (the latest line) to a client that asked
+// for it.
+func (s *Server) xtool(ctx context.Context, req *mcp.CallToolRequest, project, dir string, timeout time.Duration, args ...string) result {
+	var last atomic.Value
+	last.Store("")
+	var count atomic.Int64
+	stop := make(chan struct{})
+	defer close(stop)
+	if token := req.Params.GetProgressToken(); token != nil && req.Session != nil {
+		go func() {
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-t.C:
+					_ = req.Session.NotifyProgress(ctx, &mcp.ProgressNotificationParams{
+						ProgressToken: token, Progress: float64(count.Load()), Message: last.Load().(string),
+					})
+				}
+			}
+		}()
+	}
+	r := run(ctx, dir, timeout, func(l string) { last.Store(l); count.Add(1) }, s.cfg.Xtool, args...)
+	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err == nil {
+		_ = os.WriteFile(s.logPath(project), []byte(r.Output), 0o600)
+	}
+	return r
+}
+
+func (s *Server) logPath(project string) string {
+	return filepath.Join(s.cfg.StateDir, project+".log")
+}
+
+// report turns a build or run into what the model needs: the outcome, the
+// compiler errors, and the end of the output.
+func (s *Server) report(project, what string, r result) *mcp.CallToolResult {
+	var b strings.Builder
+	ok := r.Err == nil && r.Exit == 0
+	if ok {
+		fmt.Fprintf(&b, "%s of %s succeeded in %s.\n", what, project, r.Duration)
+	} else {
+		fmt.Fprintf(&b, "%s of %s FAILED (%s) after %s.\n", what, project, exitText(r), r.Duration)
+	}
+	errs, warnings := diagnostics(r.Output, maxErrors)
+	if len(errs) > 0 {
+		fmt.Fprintf(&b, "\n%d error(s)", len(errs))
+		if len(errs) == maxErrors {
+			b.WriteString(" (first ones; build_log with match \"error:\" has all)")
+		}
+		b.WriteString(":\n" + strings.Join(errs, "\n\n") + "\n")
+	}
+	if warnings > 0 {
+		fmt.Fprintf(&b, "\n%d warning(s): build_log with match \"warning:\" lists them.\n", warnings)
+	}
+	if hint := hintFor(r.Output); hint != "" {
+		b.WriteString("\nHint: " + hint + "\n")
+	}
+	fmt.Fprintf(&b, "\nEnd of the output:\n%s\n", tail(r.Output, tailLines))
+	res := text(b.String())
+	res.IsError = !ok
+	return res
+}
+
+func hintFor(out string) string {
+	switch {
+	case strings.Contains(out, "requires logging in with `xtool auth`"), strings.Contains(out, "xtool auth"):
+		return "sign in on the host: xtool auth login"
+	case strings.Contains(out, "must be revoked"):
+		return "xtool wants to revoke a certificate and asks on the terminal: run `xtool dev run` once on the host and answer it"
+	case strings.Contains(strings.ToLower(out), "no darwin sdk"), strings.Contains(out, "xtool sdk install"), strings.Contains(out, "xtool setup"):
+		return "the iOS SDK is missing on the host: xtool setup, or xtool sdk install <Xcode.xip>"
+	case strings.Contains(out, "Choose device"):
+		return "several devices: pass udid, or set udid in the config"
+	}
+	return ""
+}
+
+type device struct{ Name, Conn, UDID string }
+
+var deviceLine = regexp.MustCompile(`^(.*) \[(usb|network)\]: ([0-9A-Fa-f-]{20,})$`)
+
+func (s *Server) devices(ctx context.Context) ([]device, error) {
+	r := run(ctx, "", 30*time.Second, nil, s.cfg.Xtool, "devices", "--no-wait")
+	if r.Err != nil || r.Exit != 0 {
+		return nil, fmt.Errorf("xtool devices failed (%s): %s", exitText(r), tail(r.Output, 5))
+	}
+	var out []device
+	for _, l := range strings.Split(r.Output, "\n") {
+		if m := deviceLine.FindStringSubmatch(strings.TrimSpace(l)); m != nil {
+			out = append(out, device{m[1], m[2], m[3]})
+		}
+	}
+	return out, nil
+}
+
+// device picks the device: the one asked for, the configured one, or the
+// only one connected.
+func (s *Server) device(ctx context.Context, udid string) (string, error) {
+	if udid != "" {
+		if !regexp.MustCompile(`^[0-9A-Fa-f-]{20,}$`).MatchString(udid) {
+			return "", fmt.Errorf("udid %q does not look like a device ID", udid)
+		}
+		return udid, nil
+	}
+	if s.cfg.UDID != "" {
+		return s.cfg.UDID, nil
+	}
+	devs, err := s.devices(ctx)
+	if err != nil {
+		return "", err
+	}
+	switch len(devs) {
+	case 0:
+		return "", fmt.Errorf("no device connected: attach the iPhone by USB, unlock it and trust this computer")
+	case 1:
+		return devs[0].UDID, nil
+	}
+	var names []string
+	for _, d := range devs {
+		names = append(names, fmt.Sprintf("%s [%s] %s", d.Name, d.Conn, d.UDID))
+	}
+	return "", fmt.Errorf("several devices, pass udid: %s", strings.Join(names, "; "))
+}
+
+func (s *Server) launchApp(ctx context.Context, p *Project, udid string) (string, error) {
+	id, err := s.installedID(ctx, p, udid)
+	if err != nil {
+		return "", err
+	}
+	r := run(ctx, "", deviceTimeout, nil, s.cfg.Xtool, "launch", "--udid", udid, id)
+	if r.Err != nil || r.Exit != 0 {
+		out := tail(r.Output, 10)
+		if strings.Contains(out, "Launch failed") || strings.Contains(out, "debugserver") || strings.Contains(strings.ToLower(out), "developer disk image") {
+			out += "\n(launching needs Developer Mode on the phone and, before iOS 17, the developer disk image mounted)"
+		}
+		return "", fmt.Errorf("launch %s failed (%s):\n%s", id, exitText(r), out)
+	}
+	return "Launched " + id + ".", nil
+}
+
+// installedID is the bundle ID on the device. xtool signs an app as
+// "XTL-<id>.<bundle ID>"; the configured one wins, else ideviceinstaller
+// finds it, else the plain bundle ID.
+func (s *Server) installedID(ctx context.Context, p *Project, udid string) (string, error) {
+	if p.InstalledBundleID != "" {
+		return p.InstalledBundleID, nil
+	}
+	if _, err := exec.LookPath(s.cfg.Installer); err != nil {
+		return p.BundleID, nil
+	}
+	// "list" is the current form, "-l" the older one (1.1, as in Debian
+	// and Ubuntu); an old version may answer "list" with its usage.
+	for _, args := range [][]string{{"-u", udid, "list"}, {"-u", udid, "-l"}} {
+		r := run(ctx, "", deviceTimeout, nil, s.cfg.Installer, args...)
+		if r.Err != nil || r.Exit != 0 {
+			continue
+		}
+		if id := findInstalled(r.Output, p.BundleID); id != "" {
+			return id, nil
+		}
+	}
+	return p.BundleID, nil
+}
+
+// findInstalled picks the bundle ID from ideviceinstaller's list: the
+// exact one, else one xtool prefixed ("XTL-ABCD1234.com.example.app").
+// Lines start with the ID: "id, "1", "Name"" (1.2 and newer) or
+// "id - Name 1" (1.1).
+func findInstalled(list, bundleID string) string {
+	var prefixed string
+	for _, l := range strings.Split(list, "\n") {
+		f := strings.FieldsFunc(l, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+		if len(f) == 0 {
+			continue
+		}
+		id := f[0]
+		if id == bundleID {
+			return id
+		}
+		if strings.HasPrefix(id, "XTL-") && strings.HasSuffix(id, "."+bundleID) && strings.Count(id, ".") == strings.Count(bundleID, ".")+1 {
+			prefixed = id
+		}
+	}
+	return prefixed
+}
+
+func configuration(c string) (string, error) {
+	switch strings.ToLower(c) {
+	case "", "debug":
+		return "debug", nil
+	case "release":
+		return "release", nil
+	}
+	return "", fmt.Errorf("configuration must be debug or release")
+}
+
+func exitText(r result) string {
+	if r.Err != nil {
+		return r.Err.Error()
+	}
+	return fmt.Sprintf("exit %d", r.Exit)
+}
+
+func text(s string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

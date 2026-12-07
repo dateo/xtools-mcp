@@ -1,0 +1,150 @@
+/*
+ * Copyright (c) 2026 Noah Zeumer
+ *
+ * Project: xtools-mcp
+ * Created: 2026-12-07
+ * Updated: 2026-12-07
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// Config says which projects the server may build and with which tools.
+// Tools only ever take a project's name, never a path or a command.
+type Config struct {
+	// Xtool is the xtool binary (default "xtool" on the PATH).
+	Xtool string `json:"xtool,omitempty"`
+	// Syslog is libimobiledevice's idevicesyslog, for the logs tool.
+	Syslog string `json:"idevicesyslog,omitempty"`
+	// Installer is libimobiledevice's ideviceinstaller, to find the bundle
+	// ID xtool installed an app under (it prefixes "XTL-<id>.").
+	Installer string `json:"ideviceinstaller,omitempty"`
+	// UDID is the device to use when a call names none. Empty: the only
+	// connected device.
+	UDID string `json:"udid,omitempty"`
+	// StateDir keeps the full output of each build (default
+	// ~/.local/state/xtools-mcp).
+	StateDir string `json:"state_dir,omitempty"`
+	// Projects by name.
+	Projects map[string]*Project `json:"projects"`
+}
+
+type Project struct {
+	// Path is the folder with xtool.yml and Package.swift.
+	Path string `json:"path"`
+	// BundleID defaults to xtool.yml's bundleID.
+	BundleID string `json:"bundle_id,omitempty"`
+	// InstalledBundleID is the ID on the device, if known (xtool signs as
+	// "XTL-<id>.<bundle ID>"). Default: looked up with ideviceinstaller.
+	InstalledBundleID string `json:"installed_bundle_id,omitempty"`
+	// Process is the app's process name for the logs; defaults to
+	// xtool.yml's product.
+	Process string `json:"process,omitempty"`
+}
+
+func loadConfig(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return &c, c.normalize()
+}
+
+func (c *Config) normalize() error {
+	if c.Xtool == "" {
+		c.Xtool = "xtool"
+	}
+	if c.Syslog == "" {
+		c.Syslog = "idevicesyslog"
+	}
+	if c.Installer == "" {
+		c.Installer = "ideviceinstaller"
+	}
+	if c.StateDir == "" {
+		home, _ := os.UserHomeDir()
+		c.StateDir = filepath.Join(home, ".local", "state", "xtools-mcp")
+	}
+	if len(c.Projects) == 0 {
+		return fmt.Errorf("config: no projects")
+	}
+	for name, p := range c.Projects {
+		if !validName.MatchString(name) {
+			return fmt.Errorf("config: project name %q: use letters, digits, '-', '_' and '.'", name)
+		}
+		if p == nil || !filepath.IsAbs(p.Path) {
+			return fmt.Errorf("config: project %q needs an absolute path", name)
+		}
+		yml, err := os.ReadFile(filepath.Join(p.Path, "xtool.yml"))
+		if err != nil {
+			return fmt.Errorf("config: project %q: %w", name, err)
+		}
+		if p.BundleID == "" {
+			p.BundleID = ymlValue(yml, "bundleID")
+		}
+		if p.Process == "" {
+			p.Process = ymlValue(yml, "product")
+		}
+		if p.BundleID == "" {
+			return fmt.Errorf("config: project %q: no bundle ID (xtool.yml has no bundleID)", name)
+		}
+	}
+	return nil
+}
+
+var validName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// ymlValue reads a top-level "key: value" from xtool.yml; enough for its
+// flat keys, without a YAML library.
+func ymlValue(yml []byte, key string) string {
+	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*["']?([^"'#\s]+)`)
+	if m := re.FindSubmatch(yml); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
+
+func (c *Config) project(name string) (*Project, error) {
+	p, ok := c.Projects[name]
+	if !ok {
+		return nil, fmt.Errorf("no project %q; known: %s", name, strings.Join(c.names(), ", "))
+	}
+	return p, nil
+}
+
+func (c *Config) names() []string {
+	var n []string
+	for k := range c.Projects {
+		n = append(n, k)
+	}
+	sort.Strings(n)
+	return n
+}

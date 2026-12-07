@@ -1,0 +1,35 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not report vulnerabilities here: see SECURITY.md. Remove tokens, Apple IDs, team IDs and device IDs you do not want to publish.
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: xtools-mcp (`xtools-mcp --version` or image tag), xtool, iOS
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How do you run it?
+      options: [binary, container image]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The tool you called, its input, what it returned, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant part of `build_log` or of the server's stderr.
+      render: text

@@ -1,0 +1,136 @@
+---
+type: Reference
+title: "Tools"
+description: "The seven MCP tools of xtools-mcp, their inputs, the commands they run and what they return."
+status: stable
+tags: [reference, tools, mcp]
+sources:
+  - id: tools
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/tools.go"
+    title: "The MCP tools"
+  - id: run
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/run.go"
+    title: "Running commands and reading their output"
+timestamp: "2026-12-07T07:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+---
+
+# Tools
+
+Every tool takes `project`, a name from the configuration, never a
+path.[^tools] Where a tool needs a device, `udid` is optional: the
+default is the configured `udid`, else the only connected device.
+
+| Tool | Runs | Changes something |
+| --- | --- | --- |
+| `status` | `xtool sdk status`, `xtool auth status`, `xtool devices --no-wait` | no |
+| `build` | `xtool dev build --configuration …` | the project's build folders |
+| `run` | `xtool dev run --configuration … --udid …`, then `xtool launch` | installs on the phone |
+| `launch` | `xtool launch --udid … <installed bundle ID>` | starts the app |
+| `logs` | `idevicesyslog -u … --no-colors -p <process> [-m <match>]` | no |
+| `build_log` | reads the saved output | no |
+| `uninstall` | `xtool uninstall --udid … <installed bundle ID>` | removes the app and its data |
+
+## status
+
+The projects with their bundle ID and process, whether a job is running,
+the SDK status, whether xtool is signed in (only yes or no), whether
+`idevicesyslog` and `ideviceinstaller` are installed, and the connected
+devices.
+
+## build
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `configuration` | `debug` (default) or `release` |
+
+Compiles without signing and without a device. The result says whether it
+succeeded and how long it took, and lists:[^run]
+
+- the compiler errors (up to 60), each with the lines that show the code;
+- the number of warnings;
+- a hint for known setup problems (no SDK, not signed in, a certificate to
+  revoke);
+- the last 60 lines of the output.
+
+A failed build is an error result. The whole output is saved for
+`build_log`.
+
+## run
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `configuration` | `debug` (default) or `release` |
+| `udid` | optional |
+| `no_launch` | install only |
+
+Builds, signs, installs and then launches the app, and reports like
+`build`. If the launch fails, the result says so; the app stays installed.
+
+## launch
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `udid` | optional |
+
+Starts the installed app. The installed bundle ID is `installed_bundle_id`
+from the configuration if set, else the one `ideviceinstaller` lists for
+the project (xtool installs as `XTL-<id>.<bundle ID>`), else the plain
+bundle ID. Launching needs Developer Mode on the phone.
+
+## logs
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `udid` | optional |
+| `seconds` | 1 to 120, default 15 |
+| `match` | only lines containing this text |
+| `launch` | launch the app after the log is open, to catch its start |
+| `all_processes` | every process instead of the app's; needs `match` |
+
+Returns the log lines, up to 64 KiB. Without `all_processes` only the
+project's process (`process` in the configuration, else `product` in
+`xtool.yml`) is read.
+
+## build_log
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `match` | only lines containing this text |
+| `from` | first line, 1-based; default: the last lines |
+| `lines` | up to 500, default 200 |
+
+Numbered lines of the last `build` or `run` of the project.
+
+## uninstall
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `udid` | optional |
+| `confirm` | the project name again |
+
+Removes the app with all its data. Without `confirm` equal to the project
+name it refuses and changes nothing.
+
+## Limits
+
+- One `build` or `run` at a time; another is refused with what is
+  running.
+- Builds and runs stop after 45 minutes or when the client cancels; device
+  commands after 2 minutes.
+- Commands never get a terminal. Where xtool would ask a question, the call
+  fails with a hint.
+
+# Citations
+
+- `tools`: [The MCP tools](https://github.com/dateo/xtools-mcp/blob/main/tools.go)
+- `run`: [Running commands and reading their output](https://github.com/dateo/xtools-mcp/blob/main/run.go)
+
+[^tools]: The MCP tools
+[^run]: Running commands and reading their output

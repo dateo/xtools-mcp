@@ -1,0 +1,24 @@
+# An example for adding xtools-mcp to a compose stack. Copy it, set the
+# paths and the uid, and put the token in XTOOLS_MCP_TOKEN.
+services:
+  xtools-mcp:
+    image: ghcr.io/dateo/xtools-mcp:latest
+    # The owner of the mounted repositories: builds write .build and xtool/.
+    user: "1000:1000"
+    environment:
+      XTOOLS_MCP_TOKEN: ${XTOOLS_MCP_TOKEN:?set a token}
+    volumes:
+      # The phone: the host's usbmuxd (apt install usbmuxd on the host).
+      - /var/run/usbmuxd:/var/run/usbmuxd
+      # The repositories, at the same path as on the host and in the agents.
+      - /home/me/src:/home/me/src
+      - ./config.json:/etc/xtools-mcp/config.json:ro
+      - xtools-data:/data
+    # Only your agents should reach it: keep it on the stack's network, or
+    # publish it on loopback only.
+    expose:
+      - "8766"
+    restart: unless-stopped
+
+volumes:
+  xtools-data:

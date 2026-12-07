@@ -1,0 +1,12 @@
+# A user service: systemctl --user enable --now xtools-mcp
+# It runs as you, so xtool finds your sign-in and SDK, and usbmuxd your phone.
+[Unit]
+Description=xtools-mcp: build and run xtool projects on the attached iPhone
+After=network.target
+
+[Service]
+ExecStart=%h/.local/bin/xtools-mcp --listen 0.0.0.0:8766 --token-file %h/.config/xtools-mcp/token
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

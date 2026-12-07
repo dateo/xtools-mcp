@@ -1,0 +1,13 @@
+# Build output
+/xtools-mcp
+/dist/
+
+# Secrets and local configuration: never commit these.
+*.p8
+*.pem
+*.key
+token
+*.token
+.env
+.env.*
+/config.json
