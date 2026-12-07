@@ -9,8 +9,8 @@ COPY *.go ./
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /xtools-mcp .
 
-# xtool builds with SwiftPM and the Darwin SDK made from Xcode 26 (Swift 6.2).
-FROM swift:6.2-noble
+# xtool 1.24 builds with Swift 6.4 and the Darwin SDK made from Xcode 27.1.
+FROM swift:6.4-noble
 LABEL org.opencontainers.image.title="xtools-mcp" \
       org.opencontainers.image.description="MCP server that builds and runs xtool iOS projects on the iPhone attached to the host" \
       org.opencontainers.image.source="https://github.com/dateo/xtools-mcp" \

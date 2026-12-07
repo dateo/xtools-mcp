@@ -22,7 +22,7 @@ stay on your machine.
   command; commands run without a shell or a terminal; one build at a time;
   HTTP needs a bearer token beyond loopback.
 - **Runs anywhere:** a single static binary, or a container image with
-  xtool, Swift 6.2 and libimobiledevice that uses the host's usbmuxd.
+  xtool, Swift 6.4 and libimobiledevice that uses the host's usbmuxd.
 
 ## Quick start
 
@@ -60,8 +60,8 @@ Details in [Tools](docs/reference/tools.md).
 - [Install on a host](docs/how-to/install.md) · [Run in Docker](docs/how-to/docker.md) · [Sign in to Apple](docs/how-to/sign-in.md)
 - [Tools](docs/reference/tools.md) · [Configuration](docs/reference/configuration.md) · [Troubleshooting](docs/troubleshooting.md)
 
-xtool builds contain no app extensions and no entitlements; test those
-with Xcode.
+App extensions and entitlements are declared in the project's `xtool.yml`
+(`extensions`, `entitlementsPath`); see xtool's documentation.
 
 ## Contributing and security
 
