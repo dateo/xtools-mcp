@@ -37,7 +37,12 @@ COPY LICENSE /usr/share/doc/xtools-mcp/LICENSE
 # (~/.config/xtool), the iOS SDK (~/.swiftpm/swift-sdks), build logs.
 # Writable for any uid, so the container can run as the owner of the
 # mounted repositories.
+# Swift's Foundation (xtool, SwiftPM) takes the home folder from
+# CFFIXED_USER_HOME first, then from the user database, and only then from
+# HOME: uid 1000 is "ubuntu" (/home/ubuntu) in this image, so without it the
+# sign-in and the SDK land outside the volume and are lost.
 ENV HOME=/data \
+    CFFIXED_USER_HOME=/data \
     XTOOLS_MCP_CONFIG=/etc/xtools-mcp/config.json \
     XTOOLS_MCP_LISTEN=0.0.0.0:8766
 RUN mkdir -p /data /etc/xtools-mcp && chmod 1777 /data
