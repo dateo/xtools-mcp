@@ -60,12 +60,15 @@ type Server struct {
 	// screens are the screen sizes in pixels, per device, from the last
 	// screenshot: tap and swipe take coordinates in them.
 	screens sync.Map // udid -> image.Point
-	job     sync.Mutex
-	busy    atomic.Value // string: what runs now
+	// settle is how long tap, swipe and press_button wait after acting,
+	// so a screenshot right after shows the result, not the animation.
+	settle time.Duration
+	job    sync.Mutex
+	busy   atomic.Value // string: what runs now
 }
 
 func newServer(cfg *Config) *Server {
-	s := &Server{cfg: cfg}
+	s := &Server{cfg: cfg, settle: 500 * time.Millisecond}
 	if cfg.DeviceControl != nil {
 		s.phone = newGoIOS(cfg.DeviceControl)
 	}
@@ -436,6 +439,7 @@ func (s *Server) tap(ctx context.Context, req *mcp.CallToolRequest, in tapIn) (*
 	if err := s.phone.touch(ctx, udid, []hid.NormalizedPoint{p}, hold, hid.EdgeNone); err != nil {
 		return nil, nil, err
 	}
+	time.Sleep(s.settle)
 	return text(fmt.Sprintf("Tapped %d, %d.", in.X, in.Y)), nil, nil
 }
 
@@ -469,6 +473,7 @@ func (s *Server) swipe(ctx context.Context, req *mcp.CallToolRequest, in swipeIn
 	if err := s.phone.touch(ctx, udid, swipePath(from, to, 12), time.Duration(in.DurationMS)*time.Millisecond, edge); err != nil {
 		return nil, nil, err
 	}
+	time.Sleep(s.settle)
 	return text(fmt.Sprintf("Swiped from %d, %d to %d, %d.", in.FromX, in.FromY, in.ToX, in.ToY)), nil, nil
 }
 
@@ -504,6 +509,7 @@ func (s *Server) pressButton(ctx context.Context, req *mcp.CallToolRequest, in p
 	if err := s.phone.press(ctx, udid, b); err != nil {
 		return nil, nil, err
 	}
+	time.Sleep(s.settle)
 	return text("Pressed " + b.String() + "."), nil, nil
 }
 

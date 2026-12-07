@@ -120,6 +120,9 @@ Only with device control, on iOS 27 or newer. Without a screenshot of the
 device since the server started, `tap` takes one first to learn the
 screen's size. A point off the screen is refused.
 
+`tap`, `swipe` and `press_button` return half a second after acting, so
+a `screenshot` right after shows the result rather than the animation.
+
 ## swipe
 
 | Input | |
