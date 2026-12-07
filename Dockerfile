@@ -17,7 +17,7 @@ LABEL org.opencontainers.image.title="xtools-mcp" \
       org.opencontainers.image.licenses="Apache-2.0"
 ARG XTOOL_VERSION=1.24.0
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl squashfs-tools libimobiledevice-utils ideviceinstaller \
+ && apt-get install -y --no-install-recommends ca-certificates curl squashfs-tools libimobiledevice-utils ideviceinstaller zip unzip \
  && rm -rf /var/lib/apt/lists/*
 # The AppImage's file system unpacked without running the AppImage: no
 # FUSE, and it works under emulation (multi-arch builds) too. The squashfs
@@ -30,6 +30,10 @@ RUN set -eux; arch="$(uname -m)"; f=/tmp/xtool.AppImage; \
     unsquashfs -q -n -o $((shoff + shentsize * shnum)) -d /opt/xtool "$f"; \
     rm "$f"; chmod -R a+rX /opt/xtool; \
     ln -s /opt/xtool/AppRun /usr/local/bin/xtool; xtool --help >/dev/null
+# The programs xtool runs (Sources: .name("…")): a missing one fails the
+# build here, not a packaging step on the user's machine.
+RUN for t in swift zip unzip tar cp chmod idevicesyslog ideviceinstaller; do \
+      command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }; done
 COPY --from=build /xtools-mcp /usr/local/bin/xtools-mcp
 COPY LICENSE /usr/share/doc/xtools-mcp/LICENSE
 
