@@ -28,6 +28,8 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,8 +37,10 @@ import (
 	"github.com/danielpaulus/go-ios/ios"
 	"github.com/danielpaulus/go-ios/ios/appservice"
 	"github.com/danielpaulus/go-ios/ios/golog"
+	"github.com/danielpaulus/go-ios/ios/hid"
 	"github.com/danielpaulus/go-ios/ios/imagemounter"
 	"github.com/danielpaulus/go-ios/ios/instruments"
+	"github.com/danielpaulus/go-ios/ios/pasteboard"
 	"github.com/danielpaulus/go-ios/ios/screencapture"
 	"github.com/danielpaulus/go-ios/ios/tunnel"
 )
@@ -48,6 +52,13 @@ type phone interface {
 	launch(ctx context.Context, udid, bundleID string) (pid int, err error)
 	processes(ctx context.Context, udid string) ([]process, error)
 	kill(ctx context.Context, udid string, pid int) error
+	// touch puts a finger down at path[0], moves it along path over d,
+	// and lifts it at the last point. Points are 0 to 1 on each axis of
+	// the portrait screen. edge is where a swipe comes onto the screen
+	// from, for system gestures; EdgeNone otherwise.
+	touch(ctx context.Context, udid string, path []hid.NormalizedPoint, d time.Duration, edge hid.Edge) error
+	press(ctx context.Context, udid string, b hid.Button) error
+	setPasteboard(ctx context.Context, udid, text string) error
 }
 
 type process struct {
@@ -82,14 +93,14 @@ type goIOS struct {
 
 	mu      sync.Mutex
 	entries map[string]ios.DeviceEntry // per device, for its current tunnel
-	mounted map[string]bool            // per tunnel address
+	mounted map[string]string          // per tunnel address: which image
 }
 
 const tunnelWait = 30 * time.Second
 
 func newGoIOS(dc *DeviceControl) *goIOS {
 	return &goIOS{dir: dc.StateDir, ddiDir: dc.DDIDir, port: dc.TunnelPort,
-		entries: map[string]ios.DeviceEntry{}, mounted: map[string]bool{}}
+		entries: map[string]ios.DeviceEntry{}, mounted: map[string]string{}}
 }
 
 func (g *goIOS) start() error {
@@ -152,53 +163,110 @@ func (g *goIOS) device(ctx context.Context, udid string) (ios.DeviceEntry, error
 	d.UserspaceTUN = true
 	d.UserspaceTUNHost = "localhost"
 	d.UserspaceTUNPort = t.UserspaceTUNPort
-	rsd, err := ios.NewWithAddrPortDevice(t.Address, t.RsdPort, d)
+	d.Address = t.Address
+	if err := discover(&d, t); err != nil {
+		return ios.DeviceEntry{}, err
+	}
+	if _, ok := g.mounted[t.Address]; !ok {
+		which, err := g.mountDDI(d)
+		if err != nil {
+			return ios.DeviceEntry{}, err
+		}
+		g.mounted[t.Address] = which
+		// The image brings its own services, on new ports.
+		if err := discover(&d, t); err != nil {
+			return ios.DeviceEntry{}, err
+		}
+	}
+	g.entries[udid] = d
+	return d, nil
+}
+
+// discover lists the services the device offers over its tunnel.
+func discover(d *ios.DeviceEntry, t tunnel.Tunnel) error {
+	rsd, err := ios.NewWithAddrPortDevice(t.Address, t.RsdPort, *d)
 	if err != nil {
-		return ios.DeviceEntry{}, fmt.Errorf("service discovery on %s: %w", udid, err)
+		return fmt.Errorf("service discovery on %s: %w", t.Udid, err)
 	}
 	defer rsd.Close()
 	// Not HandshakeAsHost: the tunnel manager announced the host already,
 	// and a second announcement moves the device's services (iOS 27.2).
 	services, err := rsd.Handshake()
 	if err != nil {
-		return ios.DeviceEntry{}, fmt.Errorf("service discovery on %s: %w", udid, err)
+		return fmt.Errorf("service discovery on %s: %w", t.Udid, err)
 	}
-	d.Address = t.Address
 	d.Rsd = services
-	if !g.mounted[t.Address] {
-		if err := g.mountDDI(d); err != nil {
-			return ios.DeviceEntry{}, err
-		}
-		g.mounted[t.Address] = true
-	}
-	g.entries[udid] = d
-	return d, nil
+	return nil
 }
 
-// mountDDI mounts the developer disk image unless one is mounted already
-// (Xcode's, or ours from before). It uses a personalized image in ddi_dir
-// when there is one, else go-ios downloads one into it.
-func (g *goIOS) mountDDI(d ios.DeviceEntry) error {
+// ddiStatus says which developer disk image each tunnel mounted.
+func (g *goIOS) ddiStatus() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.mounted) == 0 {
+		return "not mounted yet (on the first device call)"
+	}
+	var out []string
+	for _, which := range g.mounted {
+		out = append(out, which)
+	}
+	sort.Strings(out)
+	return strings.Join(out, "; ")
+}
+
+// mountDDI mounts the developer disk image. A personalized image in
+// ddi_dir (a Restore folder with BuildManifest.plist, as in Xcode's
+// iOS_DDI.dmg) is mounted in place of any other one: touch input needs
+// the one of the phone's iOS. Without one, an image already mounted
+// (Xcode's, or ours from before) is kept, else go-ios downloads one.
+func (g *goIOS) mountDDI(d ios.DeviceEntry) (string, error) {
+	if p, ok := personalizedDDI(g.ddiDir); ok {
+		if err := imagemounter.MountImage(d, p); err != nil {
+			return "", fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
+		}
+		return p, nil
+	}
 	m, err := imagemounter.NewImageMounter(d)
 	if err != nil {
-		return fmt.Errorf("developer disk image: %w", err)
+		return "", fmt.Errorf("developer disk image: %w", err)
 	}
 	images, err := m.ListImages()
 	m.Close()
 	if err != nil {
-		return fmt.Errorf("developer disk image: %w", err)
+		return "", fmt.Errorf("developer disk image: %w", err)
 	}
 	if len(images) > 0 {
-		return nil
+		return fmt.Sprintf("one mounted before (none in %s)", g.ddiDir), nil
 	}
 	p, err := imagemounter.DownloadImageFor(d, g.ddiDir)
 	if err != nil {
-		return fmt.Errorf("developer disk image: no image in %s and the download failed: %w", g.ddiDir, err)
+		return "", fmt.Errorf("developer disk image: no image in %s and the download failed: %w", g.ddiDir, err)
 	}
 	if err := imagemounter.MountImage(d, p); err != nil {
-		return fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
+		return "", fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
 	}
-	return nil
+	return p + " (downloaded)", nil
+}
+
+// personalizedDDI finds a Restore folder with a BuildManifest.plist in
+// dir, up to two levels down; with several, the last by name. go-ios'
+// own download (Xcode 15.4) is skipped: it lacks the services of newer
+// iOS versions.
+func personalizedDDI(dir string) (string, bool) {
+	var found []string
+	for _, pattern := range []string{"Restore", "*/Restore", "*/*/Restore"} {
+		ms, _ := filepath.Glob(filepath.Join(dir, pattern, "BuildManifest.plist"))
+		for _, m := range ms {
+			if !strings.Contains(m, "ddi-17E5179g") {
+				found = append(found, filepath.Dir(m))
+			}
+		}
+	}
+	if len(found) == 0 {
+		return "", false
+	}
+	sort.Strings(found)
+	return found[len(found)-1], true
 }
 
 func (g *goIOS) screenshot(ctx context.Context, udid string) ([]byte, error) {
@@ -271,4 +339,59 @@ func (g *goIOS) kill(ctx context.Context, udid string, pid int) error {
 	}
 	defer as.Close()
 	return as.KillProcess(pid)
+}
+
+func (g *goIOS) touch(ctx context.Context, udid string, path []hid.NormalizedPoint, d time.Duration, edge hid.Edge) error {
+	if len(path) == 0 {
+		return fmt.Errorf("touch: no points")
+	}
+	dev, err := g.device(ctx, udid)
+	if err != nil {
+		return err
+	}
+	s, err := hid.NewDigitizerSession(dev, 0)
+	if err != nil {
+		return fmt.Errorf("touch input (needs iOS 27): %w", err)
+	}
+	defer s.Close()
+	if err := s.TouchDown(path[0], edge); err != nil {
+		return err
+	}
+	step := d / time.Duration(max(len(path)-1, 1))
+	for _, p := range path[1:] {
+		time.Sleep(step)
+		if err := s.TouchMove(p); err != nil {
+			return err
+		}
+	}
+	if len(path) == 1 {
+		time.Sleep(d)
+	}
+	return s.TouchUp(path[len(path)-1])
+}
+
+func (g *goIOS) press(ctx context.Context, udid string, b hid.Button) error {
+	dev, err := g.device(ctx, udid)
+	if err != nil {
+		return err
+	}
+	c, err := hid.NewControls(dev)
+	if err != nil {
+		return fmt.Errorf("buttons (needs iOS 27): %w", err)
+	}
+	defer c.Close()
+	return c.PressButton(b, 0)
+}
+
+func (g *goIOS) setPasteboard(ctx context.Context, udid, text string) error {
+	dev, err := g.device(ctx, udid)
+	if err != nil {
+		return err
+	}
+	pb, err := pasteboard.New(dev)
+	if err != nil {
+		return fmt.Errorf("pasteboard: %w", err)
+	}
+	defer pb.Close()
+	return pb.SetText(text)
 }

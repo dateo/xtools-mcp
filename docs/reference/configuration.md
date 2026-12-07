@@ -61,9 +61,16 @@ Without the key these tools are not offered.[^config]
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `device_control.bundle_ids` | none | Other apps `launch` may start, besides the projects' apps |
-| `device_control.ddi_dir` | `<state_dir>/ddi` | The developer disk image. A personalized image put here (a `Restore` folder with `BuildManifest.plist`) is used; else go-ios downloads one |
+| `device_control.ddi_dir` | `<state_dir>/ddi` | The developer disk image. A personalized image here (a `Restore` folder with `BuildManifest.plist`, up to two levels down) is mounted in place of any other; else an image already mounted is kept, else go-ios downloads one |
 | `device_control.state_dir` | `<state_dir>/go-ios` | go-ios' host identity |
 | `device_control.tunnel_port` | `60105` | First local port of the tunnels, one per device, on localhost |
+
+`screenshot`, `launch` and `kill` work with the image go-ios downloads
+(from Xcode 15.4). `tap`, `swipe` and `press_button` need the image of
+the phone's iOS: it is `Library/Developer/CoreDevice/CandidateDDIs/iOS_DDI.dmg`
+in `Xcode.app/Contents/Resources/Packages/XcodeSystemResources.pkg` of the
+matching Xcode. Copy the `Restore` folder from that HFS+ image into
+`ddi_dir`.
 
 It needs iOS 17.4 or newer, Developer Mode on, and the phone unlocked and
 trusting the computer. The server opens a CoreDevice tunnel to the phone in
