@@ -44,6 +44,32 @@ refused.[^config]
 | `ideviceinstaller` | `ideviceinstaller` | To find the installed bundle ID |
 | `state_dir` | `~/.local/state/xtools-mcp` | Where the output of the last build of each project is kept |
 
+## Device control
+
+`device_control` turns on `screenshot` and `kill`, and makes `launch` use
+the phone's CoreDevice services through
+[go-ios](https://github.com/danielpaulus/go-ios) instead of `xtool launch`.
+Without the key these tools are not offered.[^config]
+
+```json
+{
+  "device_control": { "bundle_ids": ["com.apple.Preferences"] },
+  "projects": { "my-app": { "path": "/home/me/src/my-app" } }
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `device_control.bundle_ids` | none | Other apps `launch` may start, besides the projects' apps |
+| `device_control.ddi_dir` | `<state_dir>/ddi` | The developer disk image. A personalized image put here (a `Restore` folder with `BuildManifest.plist`) is used; else go-ios downloads one |
+| `device_control.state_dir` | `<state_dir>/go-ios` | go-ios' host identity |
+| `device_control.tunnel_port` | `60105` | First local port of the tunnels, one per device, on localhost |
+
+It needs iOS 17.4 or newer, Developer Mode on, and the phone unlocked and
+trusting the computer. The server opens a CoreDevice tunnel to the phone in
+user space, over usbmuxd, with the first device call: no TUN device and no
+root. If no developer disk image is mounted, it mounts one.
+
 The server reads the file once at start and refuses to start if a project
 has no `xtool.yml` or no bundle ID.
 
