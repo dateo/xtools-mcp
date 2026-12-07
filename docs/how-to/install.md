@@ -14,8 +14,8 @@ sources:
   - id: service
     resource: "https://github.com/dateo/xtools-mcp/blob/main/contrib/xtools-mcp.service"
     title: "The systemd user service"
-timestamp: "2026-12-07T08:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T08:00:00Z }
+timestamp: "2026-12-07T10:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
 ---
 
 # Install on a host
@@ -71,7 +71,7 @@ usbmuxd owns the USB connection to the phone. The libimobiledevice tools
 read the device log (`idevicesyslog`) and list installed apps
 (`ideviceinstaller`); xtools-mcp uses both.
 
-    sudo apt-get install usbmuxd libimobiledevice-utils ideviceinstaller
+    sudo apt-get install usbmuxd libimobiledevice-utils ideviceinstaller zip unzip
 
 usbmuxd starts by itself when a phone is plugged in (through udev).
 

@@ -4,8 +4,8 @@ title: "Troubleshooting"
 description: "Symptoms of a failing build, install, launch or log read, their likely causes and what to do."
 status: stable
 tags: [runbook, troubleshooting]
-timestamp: "2026-12-07T09:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T09:00:00Z }
+timestamp: "2026-12-07T10:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
 ---
 
 # Troubleshooting
@@ -27,6 +27,7 @@ generated: { by: docs-agent/1, at: 2026-12-07T09:00:00Z }
 | HTTP answers 401 | Missing or wrong token | Send `Authorization: Bearer <token>` |
 | The server does not start: "needs a token" | `--listen` on a non-loopback address without a token | Set `XTOOLS_MCP_TOKEN` or `--token-file` |
 | In Docker, `auth status` says "Logged out" after a successful login, or the SDK is gone | An image before 0.1.1: Swift took the home folder of the uid from `/etc/passwd` (`/home/ubuntu` for 1000) instead of `/data`, so the files stayed in the throwaway container | Use 0.1.1 or later (it sets `CFFIXED_USER_HOME=/data`) and sign in and install the SDK again |
+| `Executable "zip" is not found` while packaging | An image before 0.1.2 had no `zip` and `unzip`, which xtool runs to package the app | Use 0.1.2 or later; on a host, `apt install zip unzip` |
 | Build files owned by root | The container runs as root | Set `user:` to the owner of the repositories |
 
 The full output of the last build or run of a project is in
