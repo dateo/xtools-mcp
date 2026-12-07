@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -268,5 +269,26 @@ func TestPressButtonAndPasteboard(t *testing.T) {
 	want := []string{"press " + udid + " home", "pasteboard " + udid + " grüß"}
 	if !slices.Equal(f.calls, want) {
 		t.Errorf("calls %v, want %v", f.calls, want)
+	}
+}
+
+func TestPersonalizedDDI(t *testing.T) {
+	dir := t.TempDir()
+	if _, ok := personalizedDDI(dir); ok {
+		t.Fatal("found an image in an empty folder")
+	}
+	for _, d := range []string{"ddi-17E5179g/Restore", "ios27/Restore", "ios26/Restore", "notes"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(d, "Restore") {
+			if err := os.WriteFile(filepath.Join(dir, d, "BuildManifest.plist"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// go-ios' own download is skipped; of the others the last by name.
+	if got, ok := personalizedDDI(dir); !ok || got != filepath.Join(dir, "ios27", "Restore") {
+		t.Fatalf("got %q %v", got, ok)
 	}
 }

@@ -28,6 +28,8 @@ import (
 	"log/slog"
 	"os"
 	"path"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -184,10 +186,18 @@ func (g *goIOS) device(ctx context.Context, udid string) (ios.DeviceEntry, error
 	return d, nil
 }
 
-// mountDDI mounts the developer disk image unless one is mounted already
-// (Xcode's, or ours from before). It uses a personalized image in ddi_dir
-// when there is one, else go-ios downloads one into it.
+// mountDDI mounts the developer disk image. A personalized image in
+// ddi_dir (a Restore folder with BuildManifest.plist, as in Xcode's
+// iOS_DDI.dmg) is mounted in place of any other one: touch input needs
+// the one of the phone's iOS. Without one, an image already mounted
+// (Xcode's, or ours from before) is kept, else go-ios downloads one.
 func (g *goIOS) mountDDI(d ios.DeviceEntry) error {
+	if p, ok := personalizedDDI(g.ddiDir); ok {
+		if err := imagemounter.MountImage(d, p); err != nil {
+			return fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
+		}
+		return nil
+	}
 	m, err := imagemounter.NewImageMounter(d)
 	if err != nil {
 		return fmt.Errorf("developer disk image: %w", err)
@@ -208,6 +218,27 @@ func (g *goIOS) mountDDI(d ios.DeviceEntry) error {
 		return fmt.Errorf("developer disk image %s: %w (is Developer Mode on?)", p, err)
 	}
 	return nil
+}
+
+// personalizedDDI finds a Restore folder with a BuildManifest.plist in
+// dir, up to two levels down; with several, the last by name. go-ios'
+// own download (Xcode 15.4) is skipped: it lacks the services of newer
+// iOS versions.
+func personalizedDDI(dir string) (string, bool) {
+	var found []string
+	for _, pattern := range []string{"Restore", "*/Restore", "*/*/Restore"} {
+		ms, _ := filepath.Glob(filepath.Join(dir, pattern, "BuildManifest.plist"))
+		for _, m := range ms {
+			if !strings.Contains(m, "ddi-17E5179g") {
+				found = append(found, filepath.Dir(m))
+			}
+		}
+	}
+	if len(found) == 0 {
+		return "", false
+	}
+	sort.Strings(found)
+	return found[len(found)-1], true
 }
 
 func (g *goIOS) screenshot(ctx context.Context, udid string) ([]byte, error) {

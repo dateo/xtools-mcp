@@ -32,6 +32,7 @@ generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
 | "developer disk image: … the download failed" | No image in `ddi_dir` and no internet | Allow the download, or put a personalized image (the `Restore` folder from Xcode's iOS DDI) into `ddi_dir` |
 | `screenshot` fails with "not available in RSD" | The mounted developer disk image is too old for this iOS | Put a newer personalized image into `ddi_dir`, restart the phone to unmount the old one, and try again |
 | "failed to get signature from Apple … certificate signed by unknown authority" | An image without Apple Root CA, which signs gs.apple.com; Linux CA bundles leave it out | Use an image with this fix; on a host, add Apple Root CA to the system's CA certificates |
+| `tap` fails: "'com.apple.coredevice.hid.indigo' is not available in RSD" | The mounted developer disk image is older than the phone's iOS | Put the `Restore` folder of the matching Xcode's `iOS_DDI.dmg` into `ddi_dir`, see [Device control](reference/configuration.md#device-control) |
 | Build files owned by root | The container runs as root | Set `user:` to the owner of the repositories |
 
 The full output of the last build or run of a project is in
