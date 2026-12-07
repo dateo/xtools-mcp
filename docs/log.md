@@ -4,12 +4,14 @@ title: "Change log of the documentation"
 description: "The changes to this documentation bundle, newest first."
 status: stable
 tags: [reference, history]
-timestamp: "2026-12-07T08:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T08:00:00Z }
+timestamp: "2026-12-07T09:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-07T09:00:00Z }
 ---
 
 # Change log of the documentation
 
+- 2026-12-07: Troubleshooting: a sign-in or SDK lost in Docker (fixed in
+  the image by `CFFIXED_USER_HOME=/data`).
 - 2026-12-07: The how-tos in detail: every step with a check, the
   Swift 6.4 and Xcode 27.1 that xtool 1.24 needs, the App Manager role for
   API keys, systemd and firewall, compose files, updating, backing up and
