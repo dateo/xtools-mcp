@@ -1,7 +1,7 @@
 # xtools-mcp with xtool, a Swift toolchain and libimobiledevice's tools.
 # The iPhone stays on the host: mount the host's usbmuxd socket. See README.
 
-FROM golang:1.25-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
