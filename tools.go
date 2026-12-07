@@ -29,6 +29,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,13 +50,17 @@ const (
 // Server holds the configuration and allows one xtool job at a time: two
 // builds of the same package would fight over .build.
 type Server struct {
-	cfg  *Config
-	job  sync.Mutex
-	busy atomic.Value // string: what runs now
+	cfg   *Config
+	phone phone // nil: device control is off
+	job   sync.Mutex
+	busy  atomic.Value // string: what runs now
 }
 
 func newServer(cfg *Config) *Server {
 	s := &Server{cfg: cfg}
+	if cfg.DeviceControl != nil {
+		s.phone = newGoIOS(cfg.DeviceControl)
+	}
 	s.busy.Store("")
 	return s
 }
@@ -64,7 +69,8 @@ func (s *Server) mcp(version string) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "xtools-mcp", Version: version}, &mcp.ServerOptions{
 		Instructions: "Builds and runs the configured xtool (SwiftPM) iOS projects on the iPhone attached to the host. " +
 			"Tools take a project name from the status tool, never a path. One build at a time. " +
-			"If launch fails on a recent iOS, ask the user to start the app on the phone and read the logs.",
+			"If launch fails on a recent iOS, ask the user to start the app on the phone and read the logs. " +
+			"With device control on, screenshot shows the screen and launch and kill start and stop apps.",
 	})
 	no := false
 	yes := true
@@ -74,8 +80,17 @@ func (s *Server) mcp(version string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no}}, s.build)
 	mcp.AddTool(srv, &mcp.Tool{Name: "run", Description: "Build, sign and install a project on the device with `xtool dev run`, then launch it. Signing uses the Apple ID xtool is signed in with on the host.",
 		Annotations: &mcp.ToolAnnotations{OpenWorldHint: &yes}}, s.runApp)
-	mcp.AddTool(srv, &mcp.Tool{Name: "launch", Description: "Launch a project's installed app on the device.",
-		Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.launch)
+	if s.phone == nil {
+		mcp.AddTool(srv, &mcp.Tool{Name: "launch", Description: "Launch a project's installed app on the device.",
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.launch)
+	} else {
+		mcp.AddTool(srv, &mcp.Tool{Name: "launch", Description: "Launch (or restart) a project's installed app, or an allowed app by bundle_id, on the device. Returns its process ID.",
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.launchAny)
+		mcp.AddTool(srv, &mcp.Tool{Name: "kill", Description: "Stop a project's app on the device.",
+			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no}}, s.killApp)
+		mcp.AddTool(srv, &mcp.Tool{Name: "screenshot", Description: "A PNG of what the device's screen shows now.",
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.screenshot)
+	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "logs", Description: "Read the device log of a project's app process for some seconds (idevicesyslog), optionally launching the app first to catch its start.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.logs)
 	mcp.AddTool(srv, &mcp.Tool{Name: "build_log", Description: "Lines of the full output of a project's last build or run, optionally only those matching a text.",
@@ -106,6 +121,16 @@ type runIn struct {
 type deviceIn struct {
 	Project string `json:"project" jsonschema:"the project name"`
 	UDID    string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+}
+
+type launchIn struct {
+	Project  string `json:"project,omitempty" jsonschema:"the project name; or give bundle_id"`
+	BundleID string `json:"bundle_id,omitempty" jsonschema:"another app's bundle ID, one the config allows (status lists them)"`
+	UDID     string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+}
+
+type screenshotIn struct {
+	UDID string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
 }
 
 type logsIn struct {
@@ -155,6 +180,11 @@ func (s *Server) status(ctx context.Context, req *mcp.CallToolRequest, _ struct{
 	for _, t := range []string{s.cfg.Syslog, s.cfg.Installer} {
 		_, err := exec.LookPath(t)
 		fmt.Fprintf(&b, "%s: %v\n", filepath.Base(t), err == nil)
+	}
+	if dc := s.cfg.DeviceControl; dc != nil {
+		fmt.Fprintf(&b, "Device control: on (screenshot, launch, kill); other apps launch may start: %s\n", orDash(strings.Join(dc.BundleIDs, ", ")))
+	} else {
+		b.WriteString("Device control: off\n")
 	}
 	devs, err := s.devices(ctx)
 	if err != nil {
@@ -234,6 +264,77 @@ func (s *Server) launch(ctx context.Context, req *mcp.CallToolRequest, in device
 		return nil, nil, err
 	}
 	return text(msg), nil, nil
+}
+
+func (s *Server) launchAny(ctx context.Context, req *mcp.CallToolRequest, in launchIn) (*mcp.CallToolResult, any, error) {
+	if (in.Project == "") == (in.BundleID == "") {
+		return nil, nil, fmt.Errorf("give project or bundle_id")
+	}
+	if in.BundleID != "" && !slices.Contains(s.cfg.DeviceControl.BundleIDs, in.BundleID) {
+		return nil, nil, fmt.Errorf("bundle_id %q is not allowed; allowed: %s (device_control.bundle_ids in the config)", in.BundleID, orDash(strings.Join(s.cfg.DeviceControl.BundleIDs, ", ")))
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var msg string
+	if in.BundleID != "" {
+		msg, err = s.startApp(ctx, udid, in.BundleID)
+	} else {
+		p, perr := s.cfg.project(in.Project)
+		if perr != nil {
+			return nil, nil, perr
+		}
+		msg, err = s.launchApp(ctx, p, udid)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return text(msg), nil, nil
+}
+
+func (s *Server) killApp(ctx context.Context, req *mcp.CallToolRequest, in deviceIn) (*mcp.CallToolResult, any, error) {
+	p, err := s.cfg.project(in.Project)
+	if err != nil {
+		return nil, nil, err
+	}
+	if p.Process == "" {
+		return nil, nil, fmt.Errorf("project %q has no process name; set process in the config", in.Project)
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
+	ps, err := s.phone.processes(ctx, udid)
+	if err != nil {
+		return nil, nil, err
+	}
+	mine := appProcesses(ps, p.Process)
+	if len(mine) == 0 {
+		return text(p.Process + " is not running."), nil, nil
+	}
+	for _, x := range mine {
+		if err := s.phone.kill(ctx, udid, x.PID); err != nil {
+			return nil, nil, fmt.Errorf("kill %s (process %d): %w", p.Process, x.PID, err)
+		}
+	}
+	return text(fmt.Sprintf("Stopped %s (%d process(es)).", p.Process, len(mine))), nil, nil
+}
+
+func (s *Server) screenshot(ctx context.Context, req *mcp.CallToolRequest, in screenshotIn) (*mcp.CallToolResult, any, error) {
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
+	png, err := s.phone.screenshot(ctx, udid)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: png, MIMEType: "image/png"}}}, nil, nil
 }
 
 func (s *Server) logs(ctx context.Context, req *mcp.CallToolRequest, in logsIn) (*mcp.CallToolResult, any, error) {
@@ -530,6 +631,9 @@ func (s *Server) launchApp(ctx context.Context, p *Project, udid string) (string
 	if err != nil {
 		return "", err
 	}
+	if s.phone != nil {
+		return s.startApp(ctx, udid, id)
+	}
 	r := run(ctx, "", deviceTimeout, nil, s.cfg.Xtool, "launch", "--udid", udid, id)
 	if r.Err != nil || r.Exit != 0 {
 		out := tail(r.Output, 10)
@@ -539,6 +643,16 @@ func (s *Server) launchApp(ctx context.Context, p *Project, udid string) (string
 		return "", fmt.Errorf("launch %s failed (%s):\n%s", id, exitText(r), out)
 	}
 	return "Launched " + id + ".", nil
+}
+
+func (s *Server) startApp(ctx context.Context, udid, id string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
+	pid, err := s.phone.launch(ctx, udid, id)
+	if err != nil {
+		return "", fmt.Errorf("launch %s: %w", id, err)
+	}
+	return fmt.Sprintf("Launched %s (process %d).", id, pid), nil
 }
 
 // installedID is the bundle ID on the device. xtool signs an app as

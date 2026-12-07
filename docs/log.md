@@ -10,6 +10,8 @@ generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
 
 # Change log of the documentation
 
+- 2026-12-07: Device control through go-ios: `screenshot`, `kill`, and
+  `launch` through CoreDevice, with `device_control` in the configuration.
 - 2026-12-07: Troubleshooting: `zip` missing while packaging (the image
   has zip and unzip from 0.1.2).
 - 2026-12-07: Troubleshooting: a sign-in or SDK lost in Docker (fixed in

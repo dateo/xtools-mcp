@@ -87,9 +87,14 @@ esac
 
 func connect(t *testing.T, cfg *Config) *mcp.ClientSession {
 	t.Helper()
+	return connectServer(t, newServer(cfg))
+}
+
+func connectServer(t *testing.T, s *Server) *mcp.ClientSession {
+	t.Helper()
 	ctx := context.Background()
 	st, ct := mcp.NewInMemoryTransports()
-	if _, err := newServer(cfg).mcp("test").Connect(ctx, st, nil); err != nil {
+	if _, err := s.mcp("test").Connect(ctx, st, nil); err != nil {
 		t.Fatal(err)
 	}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test"}, nil).Connect(ctx, ct, nil)

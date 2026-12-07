@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: "Tools"
-description: "The seven MCP tools of xtools-mcp, their inputs, the commands they run and what they return."
+description: "The MCP tools of xtools-mcp, their inputs, the commands they run and what they return."
 status: stable
 tags: [reference, tools, mcp]
 sources:
@@ -11,6 +11,9 @@ sources:
   - id: run
     resource: "https://github.com/dateo/xtools-mcp/blob/main/run.go"
     title: "Running commands and reading their output"
+  - id: device
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/device.go"
+    title: "Device control through go-ios"
 timestamp: "2026-12-07T07:00:00Z"
 generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
 ---
@@ -30,6 +33,12 @@ default is the configured `udid`, else the only connected device.
 | `logs` | `idevicesyslog -u … --no-colors -p <process> [-m <match>]` | no |
 | `build_log` | reads the saved output | no |
 | `uninstall` | `xtool uninstall --udid … <installed bundle ID>` | removes the app and its data |
+| `screenshot` | go-ios, CoreDevice screen capture (device control only) | no |
+| `kill` | go-ios, CoreDevice app service (device control only) | stops the app |
+
+With `device_control` in the [configuration](configuration.md#device-control),
+`launch` (also the one at the end of `run`) goes through go-ios instead of
+`xtool launch`, and `screenshot` and `kill` are there.[^device]
 
 ## status
 
@@ -81,6 +90,29 @@ from the configuration if set, else the one `ideviceinstaller` lists for
 the project (xtool installs as `XTL-<id>.<bundle ID>`), else the plain
 bundle ID. Launching needs Developer Mode on the phone.
 
+With device control, `launch` takes `project` or `bundle_id`, one of the
+other apps `device_control.bundle_ids` allows. It restarts an app that
+runs already and returns the process ID.
+
+## screenshot
+
+| Input | |
+| --- | --- |
+| `udid` | optional |
+
+Only with device control. Returns a PNG of the screen as MCP image
+content.
+
+## kill
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `udid` | optional |
+
+Only with device control. Stops the processes whose executable is the
+project's `process` inside an `.app`; its extensions keep running.
+
 ## logs
 
 | Input | |
@@ -131,6 +163,8 @@ name it refuses and changes nothing.
 
 - `tools`: [The MCP tools](https://github.com/dateo/xtools-mcp/blob/main/tools.go)
 - `run`: [Running commands and reading their output](https://github.com/dateo/xtools-mcp/blob/main/run.go)
+- `device`: [Device control through go-ios](https://github.com/dateo/xtools-mcp/blob/main/device.go)
 
 [^tools]: The MCP tools
 [^run]: Running commands and reading their output
+[^device]: Device control through go-ios

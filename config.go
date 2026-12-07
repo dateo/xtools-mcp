@@ -50,6 +50,26 @@ type Config struct {
 	StateDir string `json:"state_dir,omitempty"`
 	// Projects by name.
 	Projects map[string]*Project `json:"projects"`
+	// DeviceControl turns on the tools that act on the phone itself
+	// (screenshot, launch through CoreDevice, kill). Absent: off.
+	DeviceControl *DeviceControl `json:"device_control,omitempty"`
+}
+
+// DeviceControl configures go-ios, which reaches the phone's developer
+// services over a CoreDevice tunnel (iOS 17.4 and newer).
+type DeviceControl struct {
+	// BundleIDs are other apps launch may start besides the projects'
+	// ones, e.g. "com.apple.Preferences".
+	BundleIDs []string `json:"bundle_ids,omitempty"`
+	// DDIDir holds the developer disk image (default <state_dir>/ddi). A
+	// personalized image (a Restore folder with BuildManifest.plist) put
+	// there is used; else go-ios downloads one.
+	DDIDir string `json:"ddi_dir,omitempty"`
+	// StateDir keeps go-ios' host identity (default <state_dir>/go-ios).
+	StateDir string `json:"state_dir,omitempty"`
+	// TunnelPort is the first local port for the tunnels (default 60105),
+	// one per device, on localhost.
+	TunnelPort int `json:"tunnel_port,omitempty"`
 }
 
 type Project struct {
@@ -93,6 +113,25 @@ func (c *Config) normalize() error {
 		home, _ := os.UserHomeDir()
 		c.StateDir = filepath.Join(home, ".local", "state", "xtools-mcp")
 	}
+	if dc := c.DeviceControl; dc != nil {
+		if dc.DDIDir == "" {
+			dc.DDIDir = filepath.Join(c.StateDir, "ddi")
+		}
+		if dc.StateDir == "" {
+			dc.StateDir = filepath.Join(c.StateDir, "go-ios")
+		}
+		if dc.TunnelPort == 0 {
+			dc.TunnelPort = 60105
+		}
+		if dc.TunnelPort < 1024 || dc.TunnelPort > 65000 {
+			return fmt.Errorf("config: device_control.tunnel_port must be 1024 to 65000")
+		}
+		for _, id := range dc.BundleIDs {
+			if !bundleIDPattern.MatchString(id) {
+				return fmt.Errorf("config: device_control.bundle_ids: %q is not a bundle ID", id)
+			}
+		}
+	}
 	if len(c.Projects) == 0 {
 		return fmt.Errorf("config: no projects")
 	}
@@ -120,7 +159,10 @@ func (c *Config) normalize() error {
 	return nil
 }
 
-var validName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var (
+	validName       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	bundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+)
 
 // ymlValue reads a top-level "key: value" from xtool.yml; enough for its
 // flat keys, without a YAML library.
