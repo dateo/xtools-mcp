@@ -35,10 +35,14 @@ default is the configured `udid`, else the only connected device.
 | `uninstall` | `xtool uninstall --udid … <installed bundle ID>` | removes the app and its data |
 | `screenshot` | go-ios, CoreDevice screen capture (device control only) | no |
 | `kill` | go-ios, CoreDevice app service (device control only) | stops the app |
+| `tap`, `swipe` | go-ios, CoreDevice digitizer (device control, iOS 27) | touches the screen |
+| `press_button` | go-ios, CoreDevice buttons (device control, iOS 27) | presses a button |
+| `set_pasteboard` | go-ios, pasteboard service (device control) | replaces the pasteboard |
 
 With `device_control` in the [configuration](configuration.md#device-control),
 `launch` (also the one at the end of `run`) goes through go-ios instead of
-`xtool launch`, and `screenshot` and `kill` are there.[^device]
+`xtool launch`, and the tools below that need device control are
+there.[^device]
 
 ## status
 
@@ -101,7 +105,55 @@ runs already and returns the process ID.
 | `udid` | optional |
 
 Only with device control. Returns a PNG of the screen as MCP image
-content.
+content, and its size in pixels. `tap` and `swipe` take coordinates in
+these pixels.
+
+## tap
+
+| Input | |
+| --- | --- |
+| `x`, `y` | pixels of the screenshot, from the top left, portrait |
+| `hold_ms` | 0 to 5000; default a tap, longer for a long press |
+| `udid` | optional |
+
+Only with device control, on iOS 27 or newer. Without a screenshot of the
+device since the server started, `tap` takes one first to learn the
+screen's size. A point off the screen is refused.
+
+## swipe
+
+| Input | |
+| --- | --- |
+| `from_x`, `from_y`, `to_x`, `to_y` | pixels of the screenshot |
+| `duration_ms` | 50 to 5000, default 300 |
+| `edge` | `top`, `bottom`, `left` or `right` |
+| `udid` | optional |
+
+Only with device control, on iOS 27 or newer. Moves one finger in a
+straight line. iOS starts a system gesture only from a swipe that comes
+over an edge: set `edge` to `bottom` to go home, `top` for the
+notifications, `left` to go back.
+
+## press_button
+
+| Input | |
+| --- | --- |
+| `button` | `home`, `lock`, `volumeup`, `volumedown`, `action` or `cameracontrol` |
+| `udid` | optional |
+
+Only with device control, on iOS 27 or newer. A phone without the button
+ignores it.
+
+## set_pasteboard
+
+| Input | |
+| --- | --- |
+| `text` | 1 to 4096 characters |
+| `udid` | optional |
+
+Only with device control. go-ios cannot type, so this is how to enter
+text: put it on the pasteboard, long-press the field with `tap` and
+`hold_ms`, then tap **Paste**. The server does not read the pasteboard.
 
 ## kill
 

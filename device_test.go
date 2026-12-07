@@ -23,12 +23,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/danielpaulus/go-ios/ios/hid"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -39,9 +45,34 @@ type fakePhone struct {
 	procs []process
 }
 
+// screen is a 100×200 PNG.
+var screen = func() []byte {
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewGray(image.Rect(0, 0, 100, 200))); err != nil {
+		panic(err)
+	}
+	return b.Bytes()
+}()
+
 func (f *fakePhone) screenshot(_ context.Context, udid string) ([]byte, error) {
 	f.calls = append(f.calls, "screenshot "+udid)
-	return []byte("\x89PNG fake"), nil
+	return screen, nil
+}
+
+func (f *fakePhone) touch(_ context.Context, udid string, path []hid.NormalizedPoint, d time.Duration, edge hid.Edge) error {
+	first, last := path[0], path[len(path)-1]
+	f.calls = append(f.calls, fmt.Sprintf("touch %s %.3f,%.3f -> %.3f,%.3f (%d points) %s edge %d", udid, first.X, first.Y, last.X, last.Y, len(path), d, edge))
+	return nil
+}
+
+func (f *fakePhone) press(_ context.Context, udid string, b hid.Button) error {
+	f.calls = append(f.calls, "press "+udid+" "+b.String())
+	return nil
+}
+
+func (f *fakePhone) setPasteboard(_ context.Context, udid, text string) error {
+	f.calls = append(f.calls, "pasteboard "+udid+" "+text)
+	return nil
 }
 
 func (f *fakePhone) launch(_ context.Context, udid, id string) (int, error) {
@@ -101,7 +132,7 @@ func TestDeviceToolsOnlyWhenOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range r.Tools {
-		if tool.Name == "screenshot" || tool.Name == "kill" {
+		if slices.Contains([]string{"screenshot", "kill", "tap", "swipe", "press_button", "set_pasteboard"}, tool.Name) {
 			t.Errorf("%s without device_control", tool.Name)
 		}
 	}
@@ -114,7 +145,7 @@ func TestDeviceToolsOnlyWhenOn(t *testing.T) {
 	for _, tool := range r.Tools {
 		names = append(names, tool.Name)
 	}
-	for _, want := range []string{"screenshot", "kill", "launch"} {
+	for _, want := range []string{"screenshot", "kill", "launch", "tap", "swipe", "press_button", "set_pasteboard"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("no %s with device_control: %v", want, names)
 		}
@@ -128,8 +159,11 @@ func TestScreenshotIsAnImage(t *testing.T) {
 		t.Fatalf("%v %+v", err, r)
 	}
 	img, ok := r.Content[0].(*mcp.ImageContent)
-	if !ok || img.MIMEType != "image/png" || string(img.Data) != "\x89PNG fake" {
+	if !ok || img.MIMEType != "image/png" || !bytes.Equal(img.Data, screen) {
 		t.Fatalf("got %#v", r.Content[0])
+	}
+	if tc, ok := r.Content[1].(*mcp.TextContent); !ok || !strings.Contains(tc.Text, "100×200 pixels") {
+		t.Errorf("no size: %#v", r.Content[1])
 	}
 	if f.calls[0] != "screenshot "+udid {
 		t.Errorf("calls %v", f.calls)
@@ -174,5 +208,65 @@ func TestKillStopsOnlyTheApp(t *testing.T) {
 	f.procs = nil
 	if out, _ := call(t, cs, "kill", map[string]any{"project": "app"}); !strings.Contains(out, "not running") {
 		t.Errorf("out %s", out)
+	}
+}
+
+func TestTapUsesScreenshotPixels(t *testing.T) {
+	cs, f, _ := deviceServer(t)
+	// No screenshot yet: tap takes one to learn the size.
+	out, isErr := call(t, cs, "tap", map[string]any{"x": 50, "y": 100})
+	if isErr || !strings.Contains(out, "Tapped 50, 100.") {
+		t.Fatalf("%v %s", isErr, out)
+	}
+	want := []string{"screenshot " + udid, "touch " + udid + " 0.505,0.502 -> 0.505,0.502 (1 points) 60ms edge 0"}
+	if !slices.Equal(f.calls, want) {
+		t.Fatalf("calls %v, want %v", f.calls, want)
+	}
+	// The size is known now; a long press holds.
+	call(t, cs, "tap", map[string]any{"x": 0, "y": 0, "hold_ms": 1500})
+	if got := f.calls[len(f.calls)-1]; got != "touch "+udid+" 0.005,0.003 -> 0.005,0.003 (1 points) 1.5s edge 0" {
+		t.Errorf("long press: %s", got)
+	}
+	if len(f.calls) != 3 {
+		t.Errorf("a second screenshot: %v", f.calls)
+	}
+	for _, bad := range []map[string]any{{"x": 100, "y": 10}, {"x": -1, "y": 10}, {"x": 1, "y": 1, "hold_ms": 9000}} {
+		if _, isErr := call(t, cs, "tap", bad); !isErr {
+			t.Errorf("%v must be refused", bad)
+		}
+	}
+}
+
+func TestSwipe(t *testing.T) {
+	cs, f, _ := deviceServer(t)
+	out, isErr := call(t, cs, "swipe", map[string]any{"from_x": 50, "from_y": 199, "to_x": 50, "to_y": 100, "edge": "bottom"})
+	if isErr || !strings.Contains(out, "Swiped") {
+		t.Fatalf("%v %s", isErr, out)
+	}
+	if got := f.calls[len(f.calls)-1]; got != "touch "+udid+" 0.505,0.998 -> 0.505,0.502 (14 points) 300ms edge 3" {
+		t.Errorf("got %s", got)
+	}
+	if _, isErr := call(t, cs, "swipe", map[string]any{"from_x": 1, "from_y": 1, "to_x": 2, "to_y": 2, "edge": "middle"}); !isErr {
+		t.Error("an unknown edge must be refused")
+	}
+}
+
+func TestPressButtonAndPasteboard(t *testing.T) {
+	cs, f, _ := deviceServer(t)
+	if out, isErr := call(t, cs, "press_button", map[string]any{"button": "Home"}); isErr || !strings.Contains(out, "Pressed home.") {
+		t.Fatalf("%v %s", isErr, out)
+	}
+	if _, isErr := call(t, cs, "press_button", map[string]any{"button": "power"}); !isErr {
+		t.Error("an unknown button must be refused")
+	}
+	if out, isErr := call(t, cs, "set_pasteboard", map[string]any{"text": "grüß"}); isErr || !strings.Contains(out, "4 characters") {
+		t.Fatalf("%v %s", isErr, out)
+	}
+	if _, isErr := call(t, cs, "set_pasteboard", map[string]any{"text": ""}); !isErr {
+		t.Error("empty text must be refused")
+	}
+	want := []string{"press " + udid + " home", "pasteboard " + udid + " grüß"}
+	if !slices.Equal(f.calls, want) {
+		t.Errorf("calls %v, want %v", f.calls, want)
 	}
 }

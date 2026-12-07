@@ -35,8 +35,10 @@ import (
 	"github.com/danielpaulus/go-ios/ios"
 	"github.com/danielpaulus/go-ios/ios/appservice"
 	"github.com/danielpaulus/go-ios/ios/golog"
+	"github.com/danielpaulus/go-ios/ios/hid"
 	"github.com/danielpaulus/go-ios/ios/imagemounter"
 	"github.com/danielpaulus/go-ios/ios/instruments"
+	"github.com/danielpaulus/go-ios/ios/pasteboard"
 	"github.com/danielpaulus/go-ios/ios/screencapture"
 	"github.com/danielpaulus/go-ios/ios/tunnel"
 )
@@ -48,6 +50,13 @@ type phone interface {
 	launch(ctx context.Context, udid, bundleID string) (pid int, err error)
 	processes(ctx context.Context, udid string) ([]process, error)
 	kill(ctx context.Context, udid string, pid int) error
+	// touch puts a finger down at path[0], moves it along path over d,
+	// and lifts it at the last point. Points are 0 to 1 on each axis of
+	// the portrait screen. edge is where a swipe comes onto the screen
+	// from, for system gestures; EdgeNone otherwise.
+	touch(ctx context.Context, udid string, path []hid.NormalizedPoint, d time.Duration, edge hid.Edge) error
+	press(ctx context.Context, udid string, b hid.Button) error
+	setPasteboard(ctx context.Context, udid, text string) error
 }
 
 type process struct {
@@ -271,4 +280,59 @@ func (g *goIOS) kill(ctx context.Context, udid string, pid int) error {
 	}
 	defer as.Close()
 	return as.KillProcess(pid)
+}
+
+func (g *goIOS) touch(ctx context.Context, udid string, path []hid.NormalizedPoint, d time.Duration, edge hid.Edge) error {
+	if len(path) == 0 {
+		return fmt.Errorf("touch: no points")
+	}
+	dev, err := g.device(ctx, udid)
+	if err != nil {
+		return err
+	}
+	s, err := hid.NewDigitizerSession(dev, 0)
+	if err != nil {
+		return fmt.Errorf("touch input (needs iOS 27): %w", err)
+	}
+	defer s.Close()
+	if err := s.TouchDown(path[0], edge); err != nil {
+		return err
+	}
+	step := d / time.Duration(max(len(path)-1, 1))
+	for _, p := range path[1:] {
+		time.Sleep(step)
+		if err := s.TouchMove(p); err != nil {
+			return err
+		}
+	}
+	if len(path) == 1 {
+		time.Sleep(d)
+	}
+	return s.TouchUp(path[len(path)-1])
+}
+
+func (g *goIOS) press(ctx context.Context, udid string, b hid.Button) error {
+	dev, err := g.device(ctx, udid)
+	if err != nil {
+		return err
+	}
+	c, err := hid.NewControls(dev)
+	if err != nil {
+		return fmt.Errorf("buttons (needs iOS 27): %w", err)
+	}
+	defer c.Close()
+	return c.PressButton(b, 0)
+}
+
+func (g *goIOS) setPasteboard(ctx context.Context, udid, text string) error {
+	dev, err := g.device(ctx, udid)
+	if err != nil {
+		return err
+	}
+	pb, err := pasteboard.New(dev)
+	if err != nil {
+		return fmt.Errorf("pasteboard: %w", err)
+	}
+	defer pb.Close()
+	return pb.SetText(text)
 }

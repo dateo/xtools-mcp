@@ -23,8 +23,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,7 +37,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
+	"github.com/danielpaulus/go-ios/ios/hid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -52,8 +57,11 @@ const (
 type Server struct {
 	cfg   *Config
 	phone phone // nil: device control is off
-	job   sync.Mutex
-	busy  atomic.Value // string: what runs now
+	// screens are the screen sizes in pixels, per device, from the last
+	// screenshot: tap and swipe take coordinates in them.
+	screens sync.Map // udid -> image.Point
+	job     sync.Mutex
+	busy    atomic.Value // string: what runs now
 }
 
 func newServer(cfg *Config) *Server {
@@ -70,7 +78,7 @@ func (s *Server) mcp(version string) *mcp.Server {
 		Instructions: "Builds and runs the configured xtool (SwiftPM) iOS projects on the iPhone attached to the host. " +
 			"Tools take a project name from the status tool, never a path. One build at a time. " +
 			"If launch fails on a recent iOS, ask the user to start the app on the phone and read the logs. " +
-			"With device control on, screenshot shows the screen and launch and kill start and stop apps.",
+			"With device control on, screenshot shows the screen, tap, swipe and press_button act on it, set_pasteboard is the way to type, and launch and kill start and stop apps. Take a screenshot after each action to see its effect.",
 	})
 	no := false
 	yes := true
@@ -88,8 +96,16 @@ func (s *Server) mcp(version string) *mcp.Server {
 			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.launchAny)
 		mcp.AddTool(srv, &mcp.Tool{Name: "kill", Description: "Stop a project's app on the device.",
 			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no}}, s.killApp)
-		mcp.AddTool(srv, &mcp.Tool{Name: "screenshot", Description: "A PNG of what the device's screen shows now.",
+		mcp.AddTool(srv, &mcp.Tool{Name: "screenshot", Description: "A PNG of what the device's screen shows now, and its size in pixels: tap and swipe take coordinates in these pixels.",
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.screenshot)
+		mcp.AddTool(srv, &mcp.Tool{Name: "tap", Description: "Tap the screen at x, y (pixels of the screenshot, portrait); hold_ms makes it a long press.",
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.tap)
+		mcp.AddTool(srv, &mcp.Tool{Name: "swipe", Description: "Swipe from one point to another (pixels of the screenshot, portrait), e.g. to scroll. Set edge for system gestures: bottom (go home), top (notifications), left (back).",
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.swipe)
+		mcp.AddTool(srv, &mcp.Tool{Name: "press_button", Description: "Press a hardware button: " + strings.Join(buttonNames(), ", ") + ".",
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.pressButton)
+		mcp.AddTool(srv, &mcp.Tool{Name: "set_pasteboard", Description: "Put text on the device's pasteboard, to paste into a field (long-press it, then tap Paste): the way to type.",
+			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.setPasteboard)
 	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "logs", Description: "Read the device log of a project's app process for some seconds (idevicesyslog), optionally launching the app first to catch its start.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.logs)
@@ -130,6 +146,33 @@ type launchIn struct {
 }
 
 type screenshotIn struct {
+	UDID string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+}
+
+type tapIn struct {
+	X      int    `json:"x" jsonschema:"pixels from the left of the screenshot"`
+	Y      int    `json:"y" jsonschema:"pixels from the top of the screenshot"`
+	HoldMS int    `json:"hold_ms,omitempty" jsonschema:"how long to hold, 0 to 5000 ms (default: a tap)"`
+	UDID   string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+}
+
+type swipeIn struct {
+	FromX      int    `json:"from_x"`
+	FromY      int    `json:"from_y"`
+	ToX        int    `json:"to_x"`
+	ToY        int    `json:"to_y"`
+	DurationMS int    `json:"duration_ms,omitempty" jsonschema:"50 to 5000 ms (default 300)"`
+	Edge       string `json:"edge,omitempty" jsonschema:"top, bottom, left or right: the edge the swipe starts at, for system gestures"`
+	UDID       string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+}
+
+type pressIn struct {
+	Button string `json:"button" jsonschema:"home, lock, volumeup, volumedown, action or cameracontrol"`
+	UDID   string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
+}
+
+type pasteIn struct {
+	Text string `json:"text" jsonschema:"the text, up to 4096 characters"`
 	UDID string `json:"udid,omitempty" jsonschema:"the device; default: the configured or the only connected one"`
 }
 
@@ -330,11 +373,151 @@ func (s *Server) screenshot(ctx context.Context, req *mcp.CallToolRequest, in sc
 	}
 	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
 	defer cancel()
-	png, err := s.phone.screenshot(ctx, udid)
+	png, size, err := s.capture(ctx, udid)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.ImageContent{Data: png, MIMEType: "image/png"}}}, nil, nil
+	return &mcp.CallToolResult{Content: []mcp.Content{
+		&mcp.ImageContent{Data: png, MIMEType: "image/png"},
+		&mcp.TextContent{Text: fmt.Sprintf("%d×%d pixels; tap and swipe take coordinates in these.", size.X, size.Y)},
+	}}, nil, nil
+}
+
+// capture takes a screenshot and keeps the screen's size for tap and swipe.
+func (s *Server) capture(ctx context.Context, udid string) ([]byte, image.Point, error) {
+	data, err := s.phone.screenshot(ctx, udid)
+	if err != nil {
+		return nil, image.Point{}, err
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, image.Point{}, fmt.Errorf("screenshot is no PNG: %w", err)
+	}
+	size := image.Pt(cfg.Width, cfg.Height)
+	s.screens.Store(udid, size)
+	return data, size, nil
+}
+
+// point turns screenshot pixels into the 0 to 1 the device takes. Without
+// an earlier screenshot it takes one to learn the screen's size.
+func (s *Server) point(ctx context.Context, udid string, x, y int) (hid.NormalizedPoint, error) {
+	v, ok := s.screens.Load(udid)
+	if !ok {
+		if _, _, err := s.capture(ctx, udid); err != nil {
+			return hid.NormalizedPoint{}, err
+		}
+		v, _ = s.screens.Load(udid)
+	}
+	size := v.(image.Point)
+	if x < 0 || y < 0 || x >= size.X || y >= size.Y {
+		return hid.NormalizedPoint{}, fmt.Errorf("%d, %d is off the screen (%d×%d pixels)", x, y, size.X, size.Y)
+	}
+	return hid.NormalizedPoint{X: (float64(x) + 0.5) / float64(size.X), Y: (float64(y) + 0.5) / float64(size.Y)}, nil
+}
+
+func (s *Server) tap(ctx context.Context, req *mcp.CallToolRequest, in tapIn) (*mcp.CallToolResult, any, error) {
+	if in.HoldMS < 0 || in.HoldMS > 5000 {
+		return nil, nil, fmt.Errorf("hold_ms must be 0 to 5000")
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
+	p, err := s.point(ctx, udid, in.X, in.Y)
+	if err != nil {
+		return nil, nil, err
+	}
+	hold := time.Duration(max(in.HoldMS, 60)) * time.Millisecond
+	if err := s.phone.touch(ctx, udid, []hid.NormalizedPoint{p}, hold, hid.EdgeNone); err != nil {
+		return nil, nil, err
+	}
+	return text(fmt.Sprintf("Tapped %d, %d.", in.X, in.Y)), nil, nil
+}
+
+var edges = map[string]hid.Edge{"": hid.EdgeNone, "top": hid.EdgeTop, "bottom": hid.EdgeBottom, "left": hid.EdgeLeft, "right": hid.EdgeRight}
+
+func (s *Server) swipe(ctx context.Context, req *mcp.CallToolRequest, in swipeIn) (*mcp.CallToolResult, any, error) {
+	if in.DurationMS == 0 {
+		in.DurationMS = 300
+	}
+	if in.DurationMS < 50 || in.DurationMS > 5000 {
+		return nil, nil, fmt.Errorf("duration_ms must be 50 to 5000")
+	}
+	edge, ok := edges[strings.ToLower(in.Edge)]
+	if !ok {
+		return nil, nil, fmt.Errorf("edge must be top, bottom, left or right")
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
+	from, err := s.point(ctx, udid, in.FromX, in.FromY)
+	if err != nil {
+		return nil, nil, err
+	}
+	to, err := s.point(ctx, udid, in.ToX, in.ToY)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.phone.touch(ctx, udid, swipePath(from, to, 12), time.Duration(in.DurationMS)*time.Millisecond, edge); err != nil {
+		return nil, nil, err
+	}
+	return text(fmt.Sprintf("Swiped from %d, %d to %d, %d.", in.FromX, in.FromY, in.ToX, in.ToY)), nil, nil
+}
+
+// swipePath is from, steps points in between, and to.
+func swipePath(from, to hid.NormalizedPoint, steps int) []hid.NormalizedPoint {
+	path := make([]hid.NormalizedPoint, 0, steps+2)
+	for i := 0; i <= steps+1; i++ {
+		f := float64(i) / float64(steps+1)
+		path = append(path, hid.NormalizedPoint{X: from.X + (to.X-from.X)*f, Y: from.Y + (to.Y-from.Y)*f})
+	}
+	return path
+}
+
+func buttonNames() []string {
+	var n []string
+	for _, b := range hid.Buttons() {
+		n = append(n, b.String())
+	}
+	return n
+}
+
+func (s *Server) pressButton(ctx context.Context, req *mcp.CallToolRequest, in pressIn) (*mcp.CallToolResult, any, error) {
+	b, err := hid.ParseButton(in.Button)
+	if err != nil {
+		return nil, nil, err
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
+	if err := s.phone.press(ctx, udid, b); err != nil {
+		return nil, nil, err
+	}
+	return text("Pressed " + b.String() + "."), nil, nil
+}
+
+func (s *Server) setPasteboard(ctx context.Context, req *mcp.CallToolRequest, in pasteIn) (*mcp.CallToolResult, any, error) {
+	if in.Text == "" || utf8.RuneCountInString(in.Text) > 4096 {
+		return nil, nil, fmt.Errorf("text must be 1 to 4096 characters")
+	}
+	udid, err := s.device(ctx, in.UDID)
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
+	defer cancel()
+	if err := s.phone.setPasteboard(ctx, udid, in.Text); err != nil {
+		return nil, nil, err
+	}
+	return text(fmt.Sprintf("Put %d characters on the pasteboard.", utf8.RuneCountInString(in.Text))), nil, nil
 }
 
 func (s *Server) logs(ctx context.Context, req *mcp.CallToolRequest, in logsIn) (*mcp.CallToolResult, any, error) {
