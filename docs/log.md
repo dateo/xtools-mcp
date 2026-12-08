@@ -4,12 +4,14 @@ title: "Change log of the documentation"
 description: "The changes to this documentation bundle, newest first."
 status: stable
 tags: [reference, history]
-timestamp: "2026-12-08T08:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-08T08:00:00Z }
+timestamp: "2026-12-08T10:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-08T10:00:00Z }
 ---
 
 # Change log of the documentation
 
+- 2026-12-08: `appstore_upload` builds, signs for the App Store and
+  uploads a build; `app_store` and `pre_build` in a project's configuration.
 - 2026-12-08: App Store Connect: `appstore_status`, `testflight`,
   `appstore_listing` and `appstore_screenshots`, with `app_store_connect` in
   the configuration or `XTOOLS_MCP_ASC_*` in the environment.

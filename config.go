@@ -106,6 +106,20 @@ type Project struct {
 	// (lipo, strip) and {clang} the clang on the PATH;
 	// it also gets SDKROOT and CC. Only the config sets it, never a tool call.
 	PreBuild []string `json:"pre_build,omitempty"`
+	// AppStore is what appstore_upload needs beyond xtool's build.
+	AppStore *AppStoreBuild `json:"app_store,omitempty"`
+}
+
+// AppStoreBuild says how to sign a project's build for the App Store.
+type AppStoreBuild struct {
+	// Entitlements maps each bundle ID of the app (the app and every
+	// extension) to its entitlements file in the project, such as Xcode's
+	// Config/App.entitlements. $(AppIdentifierPrefix),
+	// $(TeamIdentifierPrefix), $(PRODUCT_BUNDLE_IDENTIFIER) and Variables
+	// are expanded; aps-environment takes the profile's value.
+	Entitlements map[string]string `json:"entitlements"`
+	// Variables are other $(NAME)s in the entitlements files.
+	Variables map[string]string `json:"variables,omitempty"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -198,6 +212,16 @@ func (c *Config) normalize() error {
 		}
 		if len(p.PreBuild) > 0 && p.PreBuild[0] == "" {
 			return fmt.Errorf("config: project %q: pre_build needs a program", name)
+		}
+		if a := p.AppStore; a != nil {
+			if len(a.Entitlements) == 0 {
+				return fmt.Errorf("config: project %q: app_store.entitlements is empty", name)
+			}
+			for id, f := range a.Entitlements {
+				if !bundleIDPattern.MatchString(id) || !filepath.IsLocal(f) {
+					return fmt.Errorf("config: project %q: app_store.entitlements: %q: %q must be a bundle ID and a path in the project", name, id, f)
+				}
+			}
 		}
 		yml, err := os.ReadFile(filepath.Join(p.Path, "xtool.yml"))
 		if err != nil {

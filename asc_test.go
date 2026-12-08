@@ -245,7 +245,7 @@ func TestScreenshotFilesStayInProject(t *testing.T) {
 	os.Symlink(filepath.Join(outside, "x.png"), filepath.Join(root, "link.png"))
 	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("x"), 0o644)
 	for _, rel := range []string{"../x.png", filepath.Join(outside, "x.png"), "link.png", "notes.txt"} {
-		if _, err := projectFile(root, rel); err == nil {
+		if _, err := projectFile(root, rel, imageExts, 20<<20); err == nil {
 			t.Errorf("%s: read, want refused", rel)
 		}
 	}

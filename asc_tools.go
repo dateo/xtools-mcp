@@ -52,6 +52,8 @@ func (s *Server) addASCTools(srv *mcp.Server) {
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.appstoreListing)
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_screenshots", Description: "Upload screenshots (PNG or JPEG files in the project folder) for one language and display type of a version in preparation, in the order given. replace removes that set's current screenshots first.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &yes}}, s.appstoreScreenshots)
+	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_upload", Description: "Build a project for release, sign it for the App Store and upload it to App Store Connect as a new build (build number: the UTC minute, YYYYMMDDHHMM). Adds the app icon catalog and Xcode's version keys that xtool leaves out, and signs with an Apple Distribution certificate and App Store profiles it makes and keeps (never revoking one). The build goes to no TestFlight group, and export compliance is not answered. dry_run stops before the upload.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &yes}}, s.appstoreUpload)
 }
 
 type appstoreStatusIn struct {
@@ -88,6 +90,8 @@ type screenshotsIn struct {
 	Files       []string `json:"files" jsonschema:"paths relative to the project folder, up to 10"`
 	Replace     bool     `json:"replace,omitempty" jsonschema:"remove the set's current screenshots first"`
 }
+
+var imageExts = []string{".png", ".jpg", ".jpeg"}
 
 var (
 	localePattern      = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
@@ -380,7 +384,7 @@ func (s *Server) appstoreScreenshots(ctx context.Context, req *mcp.CallToolReque
 	}
 	var files []file
 	for _, f := range in.Files {
-		data, err := projectFile(p.Path, f)
+		data, err := projectFile(p.Path, f, imageExts, 20<<20)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -438,14 +442,12 @@ func (s *Server) appstoreScreenshots(ctx context.Context, req *mcp.CallToolReque
 
 // projectFile reads a screenshot inside the project folder: a relative
 // path that stays inside it, also after symlinks, PNG or JPEG, at most 20 MB.
-func projectFile(root, rel string) ([]byte, error) {
+func projectFile(root, rel string, exts []string, maxSize int64) ([]byte, error) {
 	if !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("%s: give a path inside the project folder", rel)
 	}
-	switch strings.ToLower(filepath.Ext(rel)) {
-	case ".png", ".jpg", ".jpeg":
-	default:
-		return nil, fmt.Errorf("%s: only PNG and JPEG files", rel)
+	if !slices.Contains(exts, strings.ToLower(filepath.Ext(rel))) {
+		return nil, fmt.Errorf("%s: only %s files", rel, strings.Join(exts, ", "))
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -462,8 +464,8 @@ func projectFile(root, rel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Size() > 20<<20 {
-		return nil, fmt.Errorf("%s: not a file of at most 20 MB", rel)
+	if !st.Mode().IsRegular() || st.Size() > maxSize {
+		return nil, fmt.Errorf("%s: not a file of at most %d KB", rel, maxSize>>10)
 	}
 	return os.ReadFile(real)
 }

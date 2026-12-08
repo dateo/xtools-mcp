@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/danielpaulus/go-ios v1.3.3-0.20261120090238-ce32daee2115
 	github.com/modelcontextprotocol/go-sdk v1.9.0
+	howett.net/plist v1.0.1
 )
 
 require (
@@ -38,6 +39,5 @@ require (
 	golang.org/x/tools v0.44.0 // indirect
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
 	gvisor.dev/gvisor v0.0.0-20240405191320-0878b34101b5 // indirect
-	howett.net/plist v1.0.1 // indirect
 	software.sslmate.com/src/go-pkcs12 v0.7.2 // indirect
 )
