@@ -54,6 +54,8 @@ func (s *Server) addASCTools(srv *mcp.Server) {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &yes}}, s.appstoreScreenshots)
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_upload", Description: "Build a project for release, sign it for the App Store and upload it to App Store Connect as a new build (build number: the UTC minute, YYYYMMDDHHMM). Adds the app icon catalog and Xcode's version keys that xtool leaves out, and signs with an Apple Distribution certificate and App Store profiles it makes and keeps (never revoking one). The build goes to no TestFlight group, and export compliance is not answered. dry_run stops before the upload.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &yes}}, s.appstoreUpload)
+	mcp.AddTool(srv, &mcp.Tool{Name: "export_compliance", Description: "Record a build's export compliance answers in App Store Connect, so TestFlight testers can install it. The answers are the app owner's legal statement: ask the person for each of them every time, and never assume one. With non-exempt encryption, a matching encryption declaration of the app is reused or made. The French store needs documents this tool does not upload.",
+		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.exportCompliance)
 }
 
 type appstoreStatusIn struct {
