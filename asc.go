@@ -352,18 +352,19 @@ func (c *ascClient) uploadScreenshot(ctx context.Context, setID, name string, da
 
 // createBetaGroup makes a TestFlight group for the app and puts the testers
 // in it: existing ones by email, new ones created. Internal groups take only
-// App Store Connect users, and get builds one by one (not all builds).
+// App Store Connect users, and get every build: Apple's API cannot give
+// an internal group a single build.
 func (c *ascClient) createBetaGroup(ctx context.Context, appID, name string, internal bool, testers []string) (resource, error) {
 	attrs := map[string]any{"name": name}
 	if internal {
 		attrs["isInternalGroup"] = true
-		attrs["hasAccessToAllBuilds"] = false
+		attrs["hasAccessToAllBuilds"] = true
 	}
 	g, err := c.create(ctx, resource{Type: "betaGroups", Attributes: attrs, Relationships: map[string]json.RawMessage{"app": rel("apps", appID)}})
 	if err != nil {
 		return resource{}, err
 	}
-	g.Attributes = map[string]any{"name": name, "isInternalGroup": internal}
+	g.Attributes = map[string]any{"name": name, "isInternalGroup": internal, "hasAccessToAllBuilds": internal}
 	groups, _ := json.Marshal(map[string][]ref{"data": {{"betaGroups", g.ID}}})
 	for _, email := range testers {
 		have, err := c.list(ctx, "/v1/betaTesters", url.Values{"filter[email]": {email}, "limit": {"5"}})

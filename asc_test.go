@@ -80,7 +80,7 @@ func (f *fakeASC) handler(w http.ResponseWriter, r *http.Request) {
 	case "GET /v1/builds":
 		data(`[{"type":"builds","id":"b2","attributes":{"version":"202612081200","processingState":"VALID","uploadedDate":"2026-12-08T12:00:00Z"}}]`)
 	case "GET /v1/apps/app1/betaGroups":
-		data(`[{"type":"betaGroups","id":"g1","attributes":{"name":"Team","isInternalGroup":true,"hasAccessToAllBuilds":true}},{"type":"betaGroups","id":"g2","attributes":{"name":"Friends","isInternalGroup":false}}]`)
+		data(`[{"type":"betaGroups","id":"g1","attributes":{"name":"Team","isInternalGroup":true,"hasAccessToAllBuilds":true}},{"type":"betaGroups","id":"g2","attributes":{"name":"Friends","isInternalGroup":false}},{"type":"betaGroups","id":"g3","attributes":{"name":"Few","isInternalGroup":true,"hasAccessToAllBuilds":false}}]`)
 	case "GET /v1/builds/b2/betaBuildLocalizations":
 		data(`[]`)
 	case "POST /v1/betaBuildLocalizations", "POST /v1/appStoreVersionLocalizations", "POST /v1/appScreenshotSets":
@@ -90,10 +90,11 @@ func (f *fakeASC) handler(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(in.Data)
 		w.WriteHeader(201)
 		data(string(b))
-	case "POST /v1/betaGroups/g1/relationships/builds":
-		w.WriteHeader(422) // like Apple, for an internal group
+	case "POST /v1/betaGroups/g1/relationships/builds", "POST /v1/betaGroups/g3/relationships/builds",
+		"POST /v1/builds/b2/relationships/betaGroups":
+		w.WriteHeader(422) // like Apple, for an internal group, from either side
 		io.WriteString(w, `{"errors":[{"code":"ENTITY_ERROR","detail":"Cannot add internal group to a build"}]}`)
-	case "POST /v1/betaGroups/g2/relationships/builds", "POST /v1/builds/b2/relationships/betaGroups",
+	case "POST /v1/betaGroups/g2/relationships/builds",
 		"POST /v1/betaGroups/new-betaGroups/relationships/betaTesters":
 		body, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
@@ -202,19 +203,27 @@ func (f *fakeASC) called(want string) bool {
 
 func TestTestflightSetsWhatsNewAndGroups(t *testing.T) {
 	s, f, _ := newFakeASC(t)
-	res, _, err := s.testflight(context.Background(), nil, testflightIn{Project: "app", Groups: []string{"Team", "Friends"}, WhatsNew: "Try pairing"})
+	res, _, err := s.testflight(context.Background(), nil, testflightIn{Project: "app", Groups: []string{"Team", "Friends", "Few"}, WhatsNew: "Try pairing"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"POST /v1/betaBuildLocalizations", "POST /v1/betaGroups/g2/relationships/builds", `POST /v1/builds/b2/relationships/betaGroups {"data":[{"type":"betaGroups","id":"g1"}]}`} {
+	for _, want := range []string{"POST /v1/betaBuildLocalizations", "POST /v1/betaGroups/g2/relationships/builds"} {
 		if !f.called(want) {
 			t.Errorf("not called: %s; calls: %v", want, f.calls)
 		}
 	}
-	if f.called("POST /v1/betaGroups/g1/relationships/builds") {
-		t.Error("the internal group's side was posted to; Apple answers 422")
+	for _, no := range []string{"POST /v1/betaGroups/g1/relationships/builds", "POST /v1/betaGroups/g3/relationships/builds", "POST /v1/builds/b2/relationships/betaGroups"} {
+		if f.called(no) {
+			t.Errorf("posted %s; Apple answers 422 for internal groups", no)
+		}
 	}
-	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "added to Team (internal)") || !strings.Contains(out, "TestFlight internal IN_BETA_TESTING") {
+	out := res.Content[0].(*mcp.TextContent).Text
+	for _, want := range []string{"Team (internal) has every build already", "NOT added to Few: Apple's API does not add builds to internal groups", "TestFlight internal IN_BETA_TESTING"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in: %s", want, out)
+		}
+	}
+	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "TestFlight internal IN_BETA_TESTING") {
 		t.Errorf("result: %s", out)
 	}
 	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "Friends (external") {
@@ -313,16 +322,15 @@ func TestTestflightCreatesAnInternalGroupWithTesters(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`POST /v1/betaGroups {"data":{"type":"betaGroups","attributes":{"hasAccessToAllBuilds":false,"isInternalGroup":true,"name":"Phones"}`,
+		`POST /v1/betaGroups {"data":{"type":"betaGroups","attributes":{"hasAccessToAllBuilds":true,"isInternalGroup":true,"name":"Phones"}`,
 		`POST /v1/betaGroups/new-betaGroups/relationships/betaTesters {"data":[{"type":"betaTesters","id":"t1"}]}`,
 		`POST /v1/betaTesters {"data":{"type":"betaTesters","attributes":{"email":"new@example.com"}`,
-		`POST /v1/builds/b2/relationships/betaGroups {"data":[{"type":"betaGroups","id":"new-betaGroups"}]}`,
 	} {
 		if !f.called(want) {
 			t.Errorf("not called: %s; calls: %v", want, f.calls)
 		}
 	}
-	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "created the internal group Phones with 2 tester(s)") {
+	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "created the internal group Phones with 2 tester(s)") || !strings.Contains(out, "Phones (internal) has every build already") {
 		t.Errorf("result: %s", out)
 	}
 	if _, _, err := s.testflight(context.Background(), nil, testflightIn{Project: "app", Groups: []string{"X"}, NewGroup: "public"}); err == nil {
