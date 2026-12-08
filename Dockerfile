@@ -8,6 +8,8 @@ RUN go mod download
 COPY *.go ./
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /xtools-mcp .
+COPY cmd/ cmd/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /stripsplit ./cmd/stripsplit
 
 # xtool 1.24 builds with Swift 6.4 and the Darwin SDK made from Xcode 27.1.
 FROM swift:6.4-noble
@@ -56,6 +58,9 @@ RUN set -eux; arch="$(uname -m)"; [ "$arch" = x86_64 ] || { echo "rcodesign: no 
     install -D -m 0644 "/tmp/${n}/COPYING" /usr/share/doc/rcodesign/COPYING; rm -rf /tmp/rcodesign.tgz "/tmp/${n}"; \
     rcodesign --version; go version
 COPY --from=build /xtools-mcp /usr/local/bin/xtools-mcp
+# In front of /usr/bin/llvm-objcopy: splits the strip -x -T that xtool
+# emulates with it and that breaks app extensions (cmd/stripsplit).
+COPY --from=build /stripsplit /usr/local/bin/llvm-objcopy
 COPY LICENSE /usr/share/doc/xtools-mcp/LICENSE
 
 # Everything that must survive the container: xtool's sign-in
