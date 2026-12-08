@@ -80,7 +80,7 @@ func (f *fakeASC) handler(w http.ResponseWriter, r *http.Request) {
 	case "GET /v1/builds":
 		data(`[{"type":"builds","id":"b2","attributes":{"version":"202612081200","processingState":"VALID","uploadedDate":"2026-12-08T12:00:00Z"}}]`)
 	case "GET /v1/apps/app1/betaGroups":
-		data(`[{"type":"betaGroups","id":"g1","attributes":{"name":"Team","isInternalGroup":true}},{"type":"betaGroups","id":"g2","attributes":{"name":"Friends","isInternalGroup":false}}]`)
+		data(`[{"type":"betaGroups","id":"g1","attributes":{"name":"Team","isInternalGroup":true,"hasAccessToAllBuilds":true}},{"type":"betaGroups","id":"g2","attributes":{"name":"Friends","isInternalGroup":false}}]`)
 	case "GET /v1/builds/b2/betaBuildLocalizations":
 		data(`[]`)
 	case "POST /v1/betaBuildLocalizations", "POST /v1/appStoreVersionLocalizations", "POST /v1/appScreenshotSets":
@@ -175,10 +175,16 @@ func TestTestflightSetsWhatsNewAndGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"POST /v1/betaBuildLocalizations", "POST /v1/betaGroups/g1/relationships/builds", "POST /v1/betaGroups/g2/relationships/builds"} {
+	for _, want := range []string{"POST /v1/betaBuildLocalizations", "POST /v1/betaGroups/g2/relationships/builds"} {
 		if !f.called(want) {
 			t.Errorf("not called: %s; calls: %v", want, f.calls)
 		}
+	}
+	if f.called("POST /v1/betaGroups/g1/relationships/builds") {
+		t.Error("the internal group was posted to; Apple answers 422")
+	}
+	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "Team (internal) has every build already") {
+		t.Errorf("result: %s", out)
 	}
 	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "Friends (external") {
 		t.Errorf("result does not mention the external group's review: %s", out)

@@ -240,8 +240,10 @@ and languages.
 | `locale` | the language of `whats_new`, default `en-US` |
 
 Needs `groups`, `whats_new` or both, and a build in state `VALID`.
-Internal groups get the build at once; external ones after Apple's beta
-review, which the tool does not request.
+External groups get the build after Apple's beta review, which the tool
+does not request. Apple's API refuses to add builds to internal groups:
+an internal group with access to all builds has every build already, for
+the others a person adds it in App Store Connect.
 
 ### appstore_listing
 
