@@ -46,7 +46,7 @@ func (s *Server) addASCTools(srv *mcp.Server) {
 	no, yes := false, true
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_status", Description: "A project's app in App Store Connect: its newest builds and their processing state, the TestFlight groups, and the App Store versions with their state and languages.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &yes}}, s.appstoreStatus)
-	mcp.AddTool(srv, &mcp.Tool{Name: "testflight", Description: "Give a processed build to TestFlight groups (by name) and set its What to Test text. Internal groups get it at once; external groups only after Apple's beta review, which this tool does not request.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "testflight", Description: "Give a processed build to external TestFlight groups (by name) and set its What to Test text. External testers get it after Apple's beta review, which this tool does not request. Apple's API cannot add builds to internal groups; an internal group with access to all builds has every build already.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.testflight)
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_listing", Description: "Set the App Store listing of a version in preparation, creating the version if needed: description, keywords, promotional text, what's new, support and marketing URLs per language, the copyright, and the build. Fields left out stay as they are. Does not submit for review.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.appstoreListing)
@@ -162,6 +162,9 @@ func (s *Server) appstoreStatus(ctx context.Context, req *mcp.CallToolRequest, i
 		kind := "external"
 		if v, _ := g.Attributes["isInternalGroup"].(bool); v {
 			kind = "internal"
+			if all, _ := g.Attributes["hasAccessToAllBuilds"].(bool); all {
+				kind += ", gets every build"
+			}
 		}
 		fmt.Fprintf(&b, "- %s (%s)\n", g.str("name"), kind)
 	}
@@ -259,15 +262,23 @@ func (s *Server) testflight(ctx context.Context, req *mcp.CallToolRequest, in te
 			if !ok {
 				return nil, nil, fmt.Errorf("no TestFlight group %q; the app has: %s", n, orDash(strings.Join(names, ", ")))
 			}
+			// Apple refuses to add a build to an internal group (422 "Cannot
+			// add internal group to a build"): one with access to all builds
+			// already has it; for the others, testers are given builds in
+			// App Store Connect.
+			if internal, _ := g.Attributes["isInternalGroup"].(bool); internal {
+				if all, _ := g.Attributes["hasAccessToAllBuilds"].(bool); all {
+					done = append(done, n+" (internal) has every build already")
+				} else {
+					done = append(done, n+" (internal): Apple's API cannot add builds to internal groups; do it in App Store Connect")
+				}
+				continue
+			}
 			body := map[string][]ref{"data": {{"builds", build.ID}}}
 			if err := c.do(ctx, http.MethodPost, "/v1/betaGroups/"+g.ID+"/relationships/builds", nil, body, nil); err != nil {
 				return nil, nil, err
 			}
-			note := ""
-			if v, _ := g.Attributes["isInternalGroup"].(bool); !v {
-				note = " (external: testers get it after Apple's beta review)"
-			}
-			done = append(done, "added to "+n+note)
+			done = append(done, "added to "+n+" (external: testers get it after Apple's beta review)")
 		}
 	}
 	return text(fmt.Sprintf("Build %s: %s.", build.str("version"), strings.Join(done, "; "))), nil, nil
