@@ -11,8 +11,8 @@ sources:
   - id: main
     resource: "https://github.com/dateo/xtools-mcp/blob/main/main.go"
     title: "Flags and environment"
-timestamp: "2026-12-07T07:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+timestamp: "2026-12-08T08:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-08T08:00:00Z }
 ---
 
 # Configuration
@@ -79,6 +79,34 @@ root. If no developer disk image is mounted, it mounts one.
 
 The server reads the file once at start and refuses to start if a project
 has no `xtool.yml` or no bundle ID.
+
+## App Store Connect
+
+`app_store_connect` turns on `appstore_status`, `testflight`,
+`appstore_listing` and `appstore_screenshots`. It names a team API key
+(Users and Access, Integrations, Team Keys) with the App Manager role or
+higher.[^config]
+
+```json
+{
+  "app_store_connect": {
+    "key_id": "2X9R4HXF34",
+    "issuer_id": "57246542-96fe-1a63-e053-0824d011072a",
+    "key_path": "/home/me/.config/xtools-mcp/AuthKey_2X9R4HXF34.p8"
+  }
+}
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `app_store_connect.key_id` | required | The key's ID |
+| `app_store_connect.issuer_id` | required | The team's issuer ID, shown above the keys |
+| `app_store_connect.key_path` | required | The `.p8` file, an absolute path; make it readable only by the server's user (`chmod 600`) |
+| `app_store_connect.base_url` | `https://api.appstoreconnect.apple.com` | For tests |
+
+The server signs a token with the key for each 15 minutes; the key never
+leaves the host. Anyone who can call the tools can change the projects'
+apps in TestFlight and their listings, but not submit them for review.
 
 ## Flags and environment
 

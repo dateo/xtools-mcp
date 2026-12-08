@@ -65,6 +65,10 @@ type Server struct {
 	settle time.Duration
 	job    sync.Mutex
 	busy   atomic.Value // string: what runs now
+
+	ascOnce sync.Once
+	ascC    *ascClient
+	ascErr  error
 }
 
 func newServer(cfg *Config) *Server {
@@ -116,6 +120,9 @@ func (s *Server) mcp(version string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.buildLog)
 	mcp.AddTool(srv, &mcp.Tool{Name: "uninstall", Description: "Remove a project's app from the device, with all its data (a pairing, keys). Needs confirm set to the project name.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no}}, s.uninstall)
+	if s.cfg.AppStoreConnect != nil {
+		s.addASCTools(srv)
+	}
 	return srv
 }
 
