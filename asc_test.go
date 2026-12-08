@@ -254,3 +254,17 @@ func TestBadTokenIsReported(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
+
+func TestASCFromEnv(t *testing.T) {
+	env := map[string]string{"XTOOLS_MCP_ASC_ISSUER_ID": " issuer-env ", "XTOOLS_MCP_ASC_KEY_ID": "ENVKEY"}
+	c := &Config{AppStoreConnect: &AppStoreConnect{KeyID: "FILEKEY", IssuerID: "", KeyPath: "/keys/a.p8"}}
+	c.ascFromEnv(func(k string) string { return env[k] })
+	if a := c.AppStoreConnect; a.KeyID != "ENVKEY" || a.IssuerID != "issuer-env" || a.KeyPath != "/keys/a.p8" {
+		t.Errorf("got %+v", *a)
+	}
+	none := &Config{}
+	none.ascFromEnv(func(string) string { return "" })
+	if none.AppStoreConnect != nil {
+		t.Error("no variables set: the tools must stay off")
+	}
+}

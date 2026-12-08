@@ -12,7 +12,7 @@ generated: { by: docs-agent/1, at: 2026-12-08T08:00:00Z }
 
 - 2026-12-08: App Store Connect: `appstore_status`, `testflight`,
   `appstore_listing` and `appstore_screenshots`, with `app_store_connect` in
-  the configuration.
+  the configuration or `XTOOLS_MCP_ASC_*` in the environment.
 - 2026-12-07: `tap`, `swipe` and `press_button` wait half a second before
   returning; device control needs the iOS disk image of the phone for input.
 - 2026-12-07: Input through go-ios: `tap`, `swipe`, `press_button` and
