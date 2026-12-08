@@ -11,8 +11,8 @@ sources:
   - id: main
     resource: "https://github.com/dateo/xtools-mcp/blob/main/main.go"
     title: "Flags and environment"
-timestamp: "2026-12-08T08:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-08T08:00:00Z }
+timestamp: "2026-12-08T10:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-08T10:00:00Z }
 ---
 
 # Configuration
@@ -38,6 +38,9 @@ refused.[^config]
 | `projects.*.bundle_id` | `bundleID` of `xtool.yml` | The app's bundle ID |
 | `projects.*.installed_bundle_id` | looked up | The bundle ID on the device, if the lookup with `ideviceinstaller` does not find it |
 | `projects.*.process` | `product` of `xtool.yml` | The app's process name, for `logs` |
+| `projects.*.pre_build` | none | A command (program and arguments, no shell) run in the project folder before each xtool build. `{sdkroot}`, `{toolset}` and `{clang}` in it become xtool's iPhoneOS SDK, its `toolset/bin` and clang; it also gets `SDKROOT`, `CC` and Go on the `PATH` |
+| `projects.*.app_store.entitlements` | none | For `appstore_upload`: each bundle ID of the app and its extensions, mapped to its entitlements file in the project (Xcode's). `$(AppIdentifierPrefix)`, `$(TeamIdentifierPrefix)` and `$(PRODUCT_BUNDLE_IDENTIFIER)` are expanded |
+| `projects.*.app_store.variables` | none | Other `$(NAME)`s in those files, as `{"NAME": "value"}` |
 | `udid` | the only connected device | The device to use when a call names none |
 | `xtool` | `xtool` | The xtool binary |
 | `idevicesyslog` | `idevicesyslog` | For `logs` |
@@ -103,6 +106,10 @@ higher.[^config]
 | `app_store_connect.issuer_id` | required | The team's issuer ID, shown above the keys |
 | `app_store_connect.key_path` | required | The `.p8` file, an absolute path; make it readable only by the server's user (`chmod 600`) |
 | `app_store_connect.base_url` | `https://api.appstoreconnect.apple.com` | For tests |
+
+`XTOOLS_MCP_ASC_KEY_ID`, `XTOOLS_MCP_ASC_ISSUER_ID` and
+`XTOOLS_MCP_ASC_KEY_PATH` set these three keys from the environment, over
+the file, for example from a compose `.env`. Any of them turns the tools on.
 
 The server signs a token with the key for each 15 minutes; the key never
 leaves the host. Anyone who can call the tools can change the projects'

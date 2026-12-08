@@ -46,12 +46,14 @@ func (s *Server) addASCTools(srv *mcp.Server) {
 	no, yes := false, true
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_status", Description: "A project's app in App Store Connect: its newest builds and their processing state, the TestFlight groups, and the App Store versions with their state and languages.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &yes}}, s.appstoreStatus)
-	mcp.AddTool(srv, &mcp.Tool{Name: "testflight", Description: "Give a processed build to TestFlight groups (by name) and set its What to Test text. Internal groups get it at once; external groups only after Apple's beta review, which this tool does not request.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "testflight", Description: "Give a processed build to external TestFlight groups (by name) and set its What to Test text. External testers get it after Apple's beta review, which this tool does not request. Apple's API cannot add builds to internal groups; an internal group with access to all builds has every build already.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.testflight)
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_listing", Description: "Set the App Store listing of a version in preparation, creating the version if needed: description, keywords, promotional text, what's new, support and marketing URLs per language, the copyright, and the build. Fields left out stay as they are. Does not submit for review.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.appstoreListing)
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_screenshots", Description: "Upload screenshots (PNG or JPEG files in the project folder) for one language and display type of a version in preparation, in the order given. replace removes that set's current screenshots first.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &yes}}, s.appstoreScreenshots)
+	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_upload", Description: "Build a project for release, sign it for the App Store and upload it to App Store Connect as a new build (build number: the UTC minute, YYYYMMDDHHMM). Adds the app icon catalog and Xcode's version keys that xtool leaves out, and signs with an Apple Distribution certificate and App Store profiles it makes and keeps (never revoking one). The build goes to no TestFlight group, and export compliance is not answered. dry_run stops before the upload.",
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &yes}}, s.appstoreUpload)
 }
 
 type appstoreStatusIn struct {
@@ -88,6 +90,8 @@ type screenshotsIn struct {
 	Files       []string `json:"files" jsonschema:"paths relative to the project folder, up to 10"`
 	Replace     bool     `json:"replace,omitempty" jsonschema:"remove the set's current screenshots first"`
 }
+
+var imageExts = []string{".png", ".jpg", ".jpeg"}
 
 var (
 	localePattern      = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
@@ -162,6 +166,9 @@ func (s *Server) appstoreStatus(ctx context.Context, req *mcp.CallToolRequest, i
 		kind := "external"
 		if v, _ := g.Attributes["isInternalGroup"].(bool); v {
 			kind = "internal"
+			if all, _ := g.Attributes["hasAccessToAllBuilds"].(bool); all {
+				kind += ", gets every build"
+			}
 		}
 		fmt.Fprintf(&b, "- %s (%s)\n", g.str("name"), kind)
 	}
@@ -259,15 +266,23 @@ func (s *Server) testflight(ctx context.Context, req *mcp.CallToolRequest, in te
 			if !ok {
 				return nil, nil, fmt.Errorf("no TestFlight group %q; the app has: %s", n, orDash(strings.Join(names, ", ")))
 			}
+			// Apple refuses to add a build to an internal group (422 "Cannot
+			// add internal group to a build"): one with access to all builds
+			// already has it; for the others, testers are given builds in
+			// App Store Connect.
+			if internal, _ := g.Attributes["isInternalGroup"].(bool); internal {
+				if all, _ := g.Attributes["hasAccessToAllBuilds"].(bool); all {
+					done = append(done, n+" (internal) has every build already")
+				} else {
+					done = append(done, n+" (internal): Apple's API cannot add builds to internal groups; do it in App Store Connect")
+				}
+				continue
+			}
 			body := map[string][]ref{"data": {{"builds", build.ID}}}
 			if err := c.do(ctx, http.MethodPost, "/v1/betaGroups/"+g.ID+"/relationships/builds", nil, body, nil); err != nil {
 				return nil, nil, err
 			}
-			note := ""
-			if v, _ := g.Attributes["isInternalGroup"].(bool); !v {
-				note = " (external: testers get it after Apple's beta review)"
-			}
-			done = append(done, "added to "+n+note)
+			done = append(done, "added to "+n+" (external: testers get it after Apple's beta review)")
 		}
 	}
 	return text(fmt.Sprintf("Build %s: %s.", build.str("version"), strings.Join(done, "; "))), nil, nil
@@ -369,7 +384,7 @@ func (s *Server) appstoreScreenshots(ctx context.Context, req *mcp.CallToolReque
 	}
 	var files []file
 	for _, f := range in.Files {
-		data, err := projectFile(p.Path, f)
+		data, err := projectFile(p.Path, f, imageExts, 20<<20)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -427,14 +442,12 @@ func (s *Server) appstoreScreenshots(ctx context.Context, req *mcp.CallToolReque
 
 // projectFile reads a screenshot inside the project folder: a relative
 // path that stays inside it, also after symlinks, PNG or JPEG, at most 20 MB.
-func projectFile(root, rel string) ([]byte, error) {
+func projectFile(root, rel string, exts []string, maxSize int64) ([]byte, error) {
 	if !filepath.IsLocal(rel) {
 		return nil, fmt.Errorf("%s: give a path inside the project folder", rel)
 	}
-	switch strings.ToLower(filepath.Ext(rel)) {
-	case ".png", ".jpg", ".jpeg":
-	default:
-		return nil, fmt.Errorf("%s: only PNG and JPEG files", rel)
+	if !slices.Contains(exts, strings.ToLower(filepath.Ext(rel))) {
+		return nil, fmt.Errorf("%s: only %s files", rel, strings.Join(exts, ", "))
 	}
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -451,8 +464,8 @@ func projectFile(root, rel string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Size() > 20<<20 {
-		return nil, fmt.Errorf("%s: not a file of at most 20 MB", rel)
+	if !st.Mode().IsRegular() || st.Size() > maxSize {
+		return nil, fmt.Errorf("%s: not a file of at most %d KB", rel, maxSize>>10)
 	}
 	return os.ReadFile(real)
 }

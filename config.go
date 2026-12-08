@@ -99,6 +99,27 @@ type Project struct {
 	// Process is the app's process name for the logs; defaults to
 	// xtool.yml's product.
 	Process string `json:"process,omitempty"`
+	// PreBuild is a command (program and arguments, no shell) run in the
+	// project folder before each xtool build, e.g. to build a static library
+	// for iOS that SwiftPM links. In its arguments {sdkroot} becomes the
+	// iPhoneOS SDK of xtool's Darwin SDK, {toolset} that SDK's toolset/bin
+	// (lipo, strip) and {clang} the clang on the PATH;
+	// it also gets SDKROOT and CC. Only the config sets it, never a tool call.
+	PreBuild []string `json:"pre_build,omitempty"`
+	// AppStore is what appstore_upload needs beyond xtool's build.
+	AppStore *AppStoreBuild `json:"app_store,omitempty"`
+}
+
+// AppStoreBuild says how to sign a project's build for the App Store.
+type AppStoreBuild struct {
+	// Entitlements maps each bundle ID of the app (the app and every
+	// extension) to its entitlements file in the project, such as Xcode's
+	// Config/App.entitlements. $(AppIdentifierPrefix),
+	// $(TeamIdentifierPrefix), $(PRODUCT_BUNDLE_IDENTIFIER) and Variables
+	// are expanded; aps-environment takes the profile's value.
+	Entitlements map[string]string `json:"entitlements"`
+	// Variables are other $(NAME)s in the entitlements files.
+	Variables map[string]string `json:"variables,omitempty"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -112,7 +133,30 @@ func loadConfig(path string) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	c.ascFromEnv(os.Getenv)
 	return &c, c.normalize()
+}
+
+// ascFromEnv takes the App Store Connect key from XTOOLS_MCP_ASC_KEY_ID,
+// XTOOLS_MCP_ASC_ISSUER_ID and XTOOLS_MCP_ASC_KEY_PATH where they are set,
+// over the config file, so a compose .env can hold them. Any of them turns
+// the App Store Connect tools on.
+func (c *Config) ascFromEnv(getenv func(string) string) {
+	vars := map[string]func(*AppStoreConnect) *string{
+		"XTOOLS_MCP_ASC_KEY_ID":    func(a *AppStoreConnect) *string { return &a.KeyID },
+		"XTOOLS_MCP_ASC_ISSUER_ID": func(a *AppStoreConnect) *string { return &a.IssuerID },
+		"XTOOLS_MCP_ASC_KEY_PATH":  func(a *AppStoreConnect) *string { return &a.KeyPath },
+	}
+	for name, field := range vars {
+		v := strings.TrimSpace(getenv(name))
+		if v == "" {
+			continue
+		}
+		if c.AppStoreConnect == nil {
+			c.AppStoreConnect = &AppStoreConnect{}
+		}
+		*field(c.AppStoreConnect) = v
+	}
 }
 
 func (c *Config) normalize() error {
@@ -165,6 +209,19 @@ func (c *Config) normalize() error {
 		}
 		if p == nil || !filepath.IsAbs(p.Path) {
 			return fmt.Errorf("config: project %q needs an absolute path", name)
+		}
+		if len(p.PreBuild) > 0 && p.PreBuild[0] == "" {
+			return fmt.Errorf("config: project %q: pre_build needs a program", name)
+		}
+		if a := p.AppStore; a != nil {
+			if len(a.Entitlements) == 0 {
+				return fmt.Errorf("config: project %q: app_store.entitlements is empty", name)
+			}
+			for id, f := range a.Entitlements {
+				if !bundleIDPattern.MatchString(id) || !filepath.IsLocal(f) {
+					return fmt.Errorf("config: project %q: app_store.entitlements: %q: %q must be a bundle ID and a path in the project", name, id, f)
+				}
+			}
 		}
 		yml, err := os.ReadFile(filepath.Join(p.Path, "xtool.yml"))
 		if err != nil {

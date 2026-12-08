@@ -11,3 +11,6 @@ token
 .env
 .env.*
 /config.json
+
+# A private app icon as Xcode compressed it, for internal/lzfse tests
+/internal/lzfse/testdata/xcode-icon.mlec

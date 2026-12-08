@@ -198,8 +198,16 @@ func ascError(method, path string, status int, data []byte) error {
 	if len(parts) == 0 {
 		parts = append(parts, strings.TrimSpace(tail(string(data), 5)))
 	}
-	return fmt.Errorf("App Store Connect %s %s: HTTP %d: %s", method, path, status, strings.Join(parts, "; "))
+	return &ascHTTPError{Status: status, msg: fmt.Sprintf("App Store Connect %s %s: HTTP %d: %s", method, path, status, strings.Join(parts, "; "))}
 }
+
+// ascHTTPError is an answer of the API other than success.
+type ascHTTPError struct {
+	Status int
+	msg    string
+}
+
+func (e *ascHTTPError) Error() string { return e.msg }
 
 func (c *ascClient) list(ctx context.Context, path string, q url.Values) ([]resource, error) {
 	var out []resource
@@ -335,39 +343,8 @@ func (c *ascClient) uploadScreenshot(ctx context.Context, setID, name string, da
 	if err != nil {
 		return resource{}, err
 	}
-	raw, _ := json.Marshal(shot.Attributes["uploadOperations"])
-	var ops []struct {
-		Method         string `json:"method"`
-		URL            string `json:"url"`
-		Length         int    `json:"length"`
-		Offset         int    `json:"offset"`
-		RequestHeaders []struct {
-			Name  string `json:"name"`
-			Value string `json:"value"`
-		} `json:"requestHeaders"`
-	}
-	if err := json.Unmarshal(raw, &ops); err != nil || len(ops) == 0 {
-		return resource{}, fmt.Errorf("screenshot %s: no upload operations in the reservation", name)
-	}
-	for _, op := range ops {
-		if op.Offset < 0 || op.Length < 0 || op.Offset+op.Length > len(data) {
-			return resource{}, fmt.Errorf("screenshot %s: upload part out of range", name)
-		}
-		req, err := http.NewRequestWithContext(ctx, op.Method, op.URL, bytes.NewReader(data[op.Offset:op.Offset+op.Length]))
-		if err != nil {
-			return resource{}, err
-		}
-		for _, h := range op.RequestHeaders {
-			req.Header.Set(h.Name, h.Value)
-		}
-		resp, err := c.http.Do(req) // a presigned URL: no API token
-		if err != nil {
-			return resource{}, fmt.Errorf("screenshot %s: upload: %w", name, err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return resource{}, fmt.Errorf("screenshot %s: upload part at %d: HTTP %d", name, op.Offset, resp.StatusCode)
-		}
+	if err := c.sendParts(ctx, "screenshot "+name, shot.Attributes["uploadOperations"], data); err != nil {
+		return resource{}, err
 	}
 	err = c.update(ctx, resource{Type: "appScreenshots", ID: shot.ID, Attributes: map[string]any{"uploaded": true, "sourceFileChecksum": md5hex}})
 	return shot, err

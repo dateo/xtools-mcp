@@ -20,8 +20,8 @@ sources:
   - id: assets
     resource: "https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect"
     title: "Uploading assets to App Store Connect"
-timestamp: "2026-12-08T08:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-08T08:00:00Z }
+timestamp: "2026-12-08T10:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-08T10:00:00Z }
 ---
 
 # Tools
@@ -48,6 +48,7 @@ default is the configured `udid`, else the only connected device.
 | `testflight` | App Store Connect API | TestFlight groups and What to Test |
 | `appstore_listing` | App Store Connect API | the listing of a version in preparation |
 | `appstore_screenshots` | App Store Connect API | the screenshots of a version in preparation |
+| `appstore_upload` | xtool, rcodesign, App Store Connect API | a new build from a release build |
 
 With `device_control` in the [configuration](configuration.md#device-control),
 `launch` (also the one at the end of `run`) goes through go-ios instead of
@@ -240,8 +241,10 @@ and languages.
 | `locale` | the language of `whats_new`, default `en-US` |
 
 Needs `groups`, `whats_new` or both, and a build in state `VALID`.
-Internal groups get the build at once; external ones after Apple's beta
-review, which the tool does not request.
+External groups get the build after Apple's beta review, which the tool
+does not request. Apple's API refuses to add builds to internal groups:
+an internal group with access to all builds has every build already, for
+the others a person adds it in App Store Connect.
 
 ### appstore_listing
 
@@ -270,6 +273,35 @@ Each file is reserved, sent in the parts Apple names, and committed with
 its MD5, as Apple describes.[^assets] Files must stay inside the project
 folder, also through symlinks, and be at most 20 MB. Apple then checks
 the pixel size against the display type.
+
+### appstore_upload
+
+| Input | |
+| --- | --- |
+| `project` | required; the project needs `app_store` in the configuration |
+| `dry_run` | build, sign and pack the `.ipa`, but do not upload it |
+
+The tool builds for release and works on a copy in
+`xtool/AppStore/<build>/` in the project:
+
+1. Every bundle gets the build number, the current UTC minute
+   (`YYYYMMDDHHMM`), and the `DTXcode` and `DTXcodeBuild` of the Xcode that
+   xtool's SDK came from.
+2. The app gets an `Assets.car` with its 1024 pixel icon, the 120 and 152
+   pixel icons and `CFBundleIcons`, as Xcode makes them.
+3. The bundles are signed with `rcodesign`, with an Apple Distribution
+   certificate and an App Store profile per bundle ID. The tool makes both
+   through the API and keeps the certificate's key in the state folder. It
+   never revokes a certificate, and it only replaces profiles named
+   `xtools-mcp <bundle ID>`.
+4. The entitlements come from the files `app_store.entitlements` names,
+   with `$(...)` expanded and each one checked against the profile;
+   `aps-environment` takes the profile's value.
+5. The `.ipa` goes up with the Build Uploads API. The tool waits up to 10
+   minutes for Apple to take it.
+
+The build goes to no TestFlight group, and the tool does not answer export
+compliance.
 
 ## Limits
 
