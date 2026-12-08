@@ -46,7 +46,7 @@ func (s *Server) addASCTools(srv *mcp.Server) {
 	no, yes := false, true
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_status", Description: "A project's app in App Store Connect: its newest builds and their processing state, the TestFlight groups, and the App Store versions with their state and languages.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &yes}}, s.appstoreStatus)
-	mcp.AddTool(srv, &mcp.Tool{Name: "testflight", Description: "Give a processed build to external TestFlight groups (by name) and set its What to Test text. External testers get it after Apple's beta review, which this tool does not request. Apple's API cannot add builds to internal groups; an internal group with access to all builds has every build already.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "testflight", Description: "Give a processed build to TestFlight groups and set its What to Test text. Ask the person which groups every time. A group that does not exist is created only with new_group (internal or external) and the testers the person names. External testers get the build after Apple's beta review, which this tool does not request.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.testflight)
 	mcp.AddTool(srv, &mcp.Tool{Name: "appstore_listing", Description: "Set the App Store listing of a version in preparation, creating the version if needed: description, keywords, promotional text, what's new, support and marketing URLs per language, the copyright, and the build. Fields left out stay as they are. Does not submit for review.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}}, s.appstoreListing)
@@ -65,7 +65,9 @@ type appstoreStatusIn struct {
 type testflightIn struct {
 	Project  string   `json:"project" jsonschema:"the project name"`
 	Build    string   `json:"build,omitempty" jsonschema:"the build number (CFBundleVersion); default: the newest processed build"`
-	Groups   []string `json:"groups,omitempty" jsonschema:"TestFlight group names, as appstore_status lists them"`
+	Groups   []string `json:"groups,omitempty" jsonschema:"TestFlight group names, as appstore_status lists them; ask the person which ones"`
+	NewGroup string   `json:"new_group,omitempty" jsonschema:"internal or external: create the named groups that do not exist yet as this kind; only when the person said so"`
+	Testers  []string `json:"testers,omitempty" jsonschema:"emails of testers to put into groups this call creates (internal: App Store Connect users)"`
 	WhatsNew string   `json:"whats_new,omitempty" jsonschema:"What to Test text, up to 4000 characters"`
 	Locale   string   `json:"locale,omitempty" jsonschema:"the language of whats_new (default en-US)"`
 }
@@ -94,6 +96,8 @@ type screenshotsIn struct {
 }
 
 var imageExts = []string{".png", ".jpg", ".jpeg"}
+
+var emailPattern = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]+$`)
 
 var (
 	localePattern      = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
@@ -181,7 +185,23 @@ func (s *Server) appstoreStatus(ctx context.Context, req *mcp.CallToolRequest, i
 				kind += ", gets every build"
 			}
 		}
-		fmt.Fprintf(&b, "- %s (%s)\n", g.str("name"), kind)
+		var testers []string
+		if ts, err := c.list(ctx, "/v1/betaGroups/"+g.ID+"/betaTesters", url.Values{"limit": {"200"}}); err == nil {
+			for _, t := range ts {
+				testers = append(testers, t.str("email"))
+			}
+		}
+		fmt.Fprintf(&b, "- %s (%s); testers: %s\n", g.str("name"), kind, orDash(strings.Join(testers, ", ")))
+	}
+
+	// Internal groups take only App Store Connect users; listing them needs
+	// an Admin key, so a refusal is left out.
+	if users, err := c.list(ctx, "/v1/users", url.Values{"limit": {"200"}}); err == nil && len(users) > 0 {
+		b.WriteString("\nApp Store Connect users (possible internal testers):\n")
+		for _, u := range users {
+			roles, _ := json.Marshal(u.Attributes["roles"])
+			fmt.Fprintf(&b, "- %s %s <%s> %s\n", u.str("firstName"), u.str("lastName"), u.str("username"), roles)
+		}
 	}
 
 	versions, err := c.list(ctx, "/v1/apps/"+app.ID+"/appStoreVersions", url.Values{"filter[platform]": {"IOS"}, "limit": {"5"}})
@@ -217,6 +237,14 @@ func (s *Server) testflight(ctx context.Context, req *mcp.CallToolRequest, in te
 	}
 	if len(in.Groups) == 0 && in.WhatsNew == "" {
 		return nil, nil, fmt.Errorf("give groups, whats_new or both")
+	}
+	if in.NewGroup != "" && in.NewGroup != "internal" && in.NewGroup != "external" {
+		return nil, nil, fmt.Errorf("new_group must be internal or external")
+	}
+	for _, t := range in.Testers {
+		if !emailPattern.MatchString(t) {
+			return nil, nil, fmt.Errorf("tester %q is not an email address", t)
+		}
 	}
 	if len(in.WhatsNew) > 4000 {
 		return nil, nil, fmt.Errorf("whats_new is longer than 4000 characters")
@@ -273,27 +301,41 @@ func (s *Server) testflight(ctx context.Context, req *mcp.CallToolRequest, in te
 			names = append(names, g.str("name"))
 		}
 		for _, n := range in.Groups {
+			if _, ok := byName[n]; !ok && in.NewGroup == "" {
+				return nil, nil, fmt.Errorf("no TestFlight group %q; the app has: %s. Ask the person whether to create it (new_group internal or external, and its testers)", n, orDash(strings.Join(names, ", ")))
+			}
+		}
+		for _, n := range in.Groups {
 			g, ok := byName[n]
 			if !ok {
-				return nil, nil, fmt.Errorf("no TestFlight group %q; the app has: %s", n, orDash(strings.Join(names, ", ")))
-			}
-			// Apple refuses to add a build to an internal group (422 "Cannot
-			// add internal group to a build"): one with access to all builds
-			// already has it; for the others, testers are given builds in
-			// App Store Connect.
-			if internal, _ := g.Attributes["isInternalGroup"].(bool); internal {
-				if all, _ := g.Attributes["hasAccessToAllBuilds"].(bool); all {
-					done = append(done, n+" (internal) has every build already")
-				} else {
-					done = append(done, n+" (internal): Apple's API cannot add builds to internal groups; do it in App Store Connect")
+				g, err = c.createBetaGroup(ctx, app.ID, n, in.NewGroup == "internal", in.Testers)
+				if err != nil {
+					return nil, nil, err
 				}
-				continue
+				done = append(done, fmt.Sprintf("created the %s group %s with %d tester(s)", in.NewGroup, n, len(in.Testers)))
 			}
-			body := map[string][]ref{"data": {{"builds", build.ID}}}
-			if err := c.do(ctx, http.MethodPost, "/v1/betaGroups/"+g.ID+"/relationships/builds", nil, body, nil); err != nil {
-				return nil, nil, err
+			internal, _ := g.Attributes["isInternalGroup"].(bool)
+			body := map[string][]ref{"data": {{"betaGroups", g.ID}}}
+			if internal {
+				// Apple refuses the group's side for internal groups (422
+				// "Cannot add internal group to a build"); the build's side
+				// is the one App Store Connect's web UI uses.
+				err = c.do(ctx, http.MethodPost, "/v1/builds/"+build.ID+"/relationships/betaGroups", nil, body, nil)
+			} else {
+				err = c.do(ctx, http.MethodPost, "/v1/betaGroups/"+g.ID+"/relationships/builds", nil, map[string][]ref{"data": {{"builds", build.ID}}}, nil)
 			}
-			done = append(done, "added to "+n+" (external: testers get it after Apple's beta review)")
+			switch {
+			case err != nil:
+				done = append(done, fmt.Sprintf("NOT added to %s: %v", n, err))
+			case internal:
+				done = append(done, "added to "+n+" (internal)")
+			default:
+				done = append(done, "added to "+n+" (external: testers get it after Apple's beta review)")
+			}
+		}
+		var detail resource
+		if err := c.do(ctx, http.MethodGet, "/v1/builds/"+build.ID+"/buildBetaDetail", nil, nil, &detail); err == nil {
+			done = append(done, "TestFlight internal "+detail.str("internalBuildState"))
 		}
 	}
 	return text(fmt.Sprintf("Build %s: %s.", build.str("version"), strings.Join(done, "; "))), nil, nil

@@ -10,6 +10,8 @@ generated: { by: docs-agent/1, at: 2026-12-08T10:00:00Z }
 
 # Change log of the documentation
 
+- 2026-12-08: `testflight` creates groups (`new_group`, `testers`) and adds
+  builds to internal groups; `appstore_status` lists group testers and users.
 - 2026-12-08: `export_compliance` records a build's export compliance
   answers, which the person gives each time.
 - 2026-12-08: `appstore_upload` builds, signs for the App Store and
