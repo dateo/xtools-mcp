@@ -293,11 +293,12 @@ func TestPreBuildRunsBeforeXtoolWithSDK(t *testing.T) {
 	cfg, calls := fakeTools(t, "")
 	home := t.TempDir()
 	// The SDK sits behind a symlink, as SwiftPM installs it.
-	real := filepath.Join(home, "sdks", "darwin.xtoolsdk", "Developer", "Platforms", "iPhoneOS.platform", "Developer", "SDKs", "iPhoneOS27.1.sdk")
+	real := filepath.Join(home, "sdks", "darwin.xtoolsdk", "Xcode.app", "Contents", "Developer", "Platforms", "iPhoneOS.platform", "Developer", "SDKs", "iPhoneOS27.1.sdk")
 	if err := os.MkdirAll(real, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(real, "SDKSettings.json"), []byte("{}"), 0o644)
+	os.MkdirAll(filepath.Join(home, "sdks", "darwin.xtoolsdk", "toolset", "bin"), 0o755)
 	os.MkdirAll(filepath.Join(home, ".swiftpm", "swift-sdks"), 0o755)
 	os.Symlink(filepath.Join(home, "sdks", "darwin.xtoolsdk"), filepath.Join(home, ".swiftpm", "swift-sdks", "darwin.artifactbundle"))
 	t.Setenv("CFFIXED_USER_HOME", home)

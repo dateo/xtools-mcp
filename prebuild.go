@@ -68,11 +68,14 @@ func (s *Server) preBuild(ctx context.Context, project, dir string, timeout time
 	return out + "\n", nil
 }
 
-// toolsetDir is the toolset/bin of the Darwin SDK that holds sdk (lipo,
-// strip, ld for Apple targets).
+// toolsetDir is the toolset/bin (lipo, strip, ld for Apple targets) of
+// the Darwin SDK that holds sdk: the nearest one above it.
 func toolsetDir(sdk string) string {
-	if i := strings.Index(sdk, string(filepath.Separator)+"Developer"+string(filepath.Separator)+"Platforms"+string(filepath.Separator)); i >= 0 {
-		return filepath.Join(sdk[:i], "toolset", "bin")
+	for dir := filepath.Dir(sdk); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		bin := filepath.Join(dir, "toolset", "bin")
+		if fi, err := os.Stat(bin); err == nil && fi.IsDir() {
+			return bin
+		}
 	}
 	return ""
 }
