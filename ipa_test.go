@@ -366,6 +366,7 @@ func TestExportComplianceReusesADeclarationAndLinksTheBuild(t *testing.T) {
 	var patch map[string]any
 	created := 0
 	declState := "APPROVED"
+	keepBare := false
 	inner := f.srv.Config.Handler
 	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -384,6 +385,15 @@ func TestExportComplianceReusesADeclarationAndLinksTheBuild(t *testing.T) {
 			var in struct{ Data map[string]any }
 			json.NewDecoder(r.Body).Decode(&in)
 			patch = in.Data
+		case "GET /v1/builds/b2":
+			// Like Apple: true sticks only with a declaration.
+			attrs, _ := patch["attributes"].(map[string]any)
+			v := attrs["usesNonExemptEncryption"]
+			if v == true && patch["relationships"] == nil && !keepBare {
+				v = nil
+			}
+			b, _ := json.Marshal(map[string]any{"data": map[string]any{"type": "builds", "id": "b2", "attributes": map[string]any{"usesNonExemptEncryption": v}}})
+			w.Write(b)
 		case "GET /v1/builds/b2/buildBetaDetail":
 			io.WriteString(w, `{"data":{"type":"buildBetaDetails","id":"x","attributes":{"internalBuildState":"READY_FOR_BETA_TESTING","externalBuildState":"READY_FOR_BETA_SUBMISSION"}}}`)
 		default:
@@ -392,6 +402,10 @@ func TestExportComplianceReusesADeclarationAndLinksTheBuild(t *testing.T) {
 	})
 	// Standard algorithms outside France: no declaration, only the build.
 	std := complianceIn{Project: "app", Build: "202612081200", NonExemptEncryption: true, ThirdPartyCryptography: true}
+	if _, _, err := s.exportCompliance(context.Background(), nil, std); err == nil || !strings.Contains(err.Error(), "did not keep") {
+		t.Errorf("an answer Apple dropped was reported as kept: %v", err)
+	}
+	keepBare = true
 	if _, _, err := s.exportCompliance(context.Background(), nil, std); err != nil {
 		t.Fatal(err)
 	}

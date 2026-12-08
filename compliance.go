@@ -91,6 +91,16 @@ func (s *Server) exportCompliance(ctx context.Context, req *mcp.CallToolRequest,
 	if err := c.update(ctx, patch); err != nil {
 		return nil, nil, err
 	}
+	// Apple answers the PATCH with success even where it keeps nothing, as
+	// for "true" on standard algorithms outside France without a
+	// declaration (its web UI records those answers as false).
+	var after resource
+	if err := c.do(ctx, http.MethodGet, "/v1/builds/"+build.ID, nil, nil, &after); err != nil {
+		return nil, nil, err
+	}
+	if v, ok := after.Attributes["usesNonExemptEncryption"].(bool); !ok || v != in.NonExemptEncryption {
+		return nil, nil, fmt.Errorf("App Store Connect did not keep the answer for build %s (it reads %v). For standard algorithms outside France, its web UI records non-exempt encryption as false; ask the person again", in.Build, after.Attributes["usesNonExemptEncryption"])
+	}
 	fmt.Fprintf(&b, "Build %s: uses non-exempt encryption %v.\n", in.Build, in.NonExemptEncryption)
 	var detail resource
 	if err := c.do(ctx, http.MethodGet, "/v1/builds/"+build.ID+"/buildBetaDetail", nil, nil, &detail); err == nil {
