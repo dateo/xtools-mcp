@@ -49,6 +49,7 @@ default is the configured `udid`, else the only connected device.
 | `appstore_listing` | App Store Connect API | the listing of a version in preparation |
 | `appstore_screenshots` | App Store Connect API | the screenshots of a version in preparation |
 | `appstore_upload` | xtool, rcodesign, App Store Connect API | a new build from a release build |
+| `export_compliance` | App Store Connect API | a build's export compliance answers |
 
 With `device_control` in the [configuration](configuration.md#device-control),
 `launch` (also the one at the end of `run`) goes through go-ios instead of
@@ -302,6 +303,22 @@ The tool builds for release and works on a copy in
 
 The build goes to no TestFlight group, and the tool does not answer export
 compliance.
+
+### export_compliance
+
+| Input | |
+| --- | --- |
+| `project`, `build` | required |
+| `non_exempt_encryption` | required: the app uses encryption that is not exempt |
+| `third_party_cryptography`, `proprietary_cryptography` | which algorithms; with `non_exempt_encryption`, one or both |
+| `french_store` | the app is sold in France; refused, because that needs documents |
+| `description` | what the encryption is for, when a new declaration is needed |
+
+The answers are the app owner's legal statement. The calling agent asks the
+person for each of them every time; the tool never fills one in. With
+non-exempt encryption, it reuses the app's open encryption declaration with
+the same answers or makes one, and links the build to it. It reports the
+build's TestFlight state afterwards.
 
 ## Limits
 
