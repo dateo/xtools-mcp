@@ -14,9 +14,10 @@ import (
 )
 
 // testdata/xcode-icon.mlec is the 1024x1024 app icon record from an
-// Assets.car that Xcode 16.4's actool wrote (Testudo's icon); iconSHA256 is
-// the SHA-256 of the icon's PNG as premultiplied BGRA rows, which the record
-// must decode to.
+// Assets.car that Xcode 16.4's actool wrote; iconSHA256 is the SHA-256 of
+// the icon's PNG as premultiplied BGRA rows, which the record must decode
+// to. The icon is a private app's, so the file is not in the repository
+// (.gitignore): the tests that need it skip without it.
 const (
 	mlecPath   = "testdata/xcode-icon.mlec"
 	iconSHA256 = "dff5258c435433c35be184defd2395427f868341617a8606cbd2fa1aa4aec60b"
@@ -37,7 +38,7 @@ func firstMLEC(t *testing.T) []appleChunk {
 	data, err := os.ReadFile(mlecPath)
 	if err != nil {
 		if t != nil {
-			t.Fatal(err)
+			t.Skipf("%v: Xcode's record is kept outside the repository", err)
 		}
 		return nil
 	}
