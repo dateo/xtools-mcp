@@ -349,3 +349,35 @@ func (c *ascClient) uploadScreenshot(ctx context.Context, setID, name string, da
 	err = c.update(ctx, resource{Type: "appScreenshots", ID: shot.ID, Attributes: map[string]any{"uploaded": true, "sourceFileChecksum": md5hex}})
 	return shot, err
 }
+
+// createBetaGroup makes a TestFlight group for the app and puts the testers
+// in it: existing ones by email, new ones created. Internal groups take only
+// App Store Connect users, and get builds one by one (not all builds).
+func (c *ascClient) createBetaGroup(ctx context.Context, appID, name string, internal bool, testers []string) (resource, error) {
+	attrs := map[string]any{"name": name}
+	if internal {
+		attrs["isInternalGroup"] = true
+		attrs["hasAccessToAllBuilds"] = false
+	}
+	g, err := c.create(ctx, resource{Type: "betaGroups", Attributes: attrs, Relationships: map[string]json.RawMessage{"app": rel("apps", appID)}})
+	if err != nil {
+		return resource{}, err
+	}
+	g.Attributes = map[string]any{"name": name, "isInternalGroup": internal}
+	groups, _ := json.Marshal(map[string][]ref{"data": {{"betaGroups", g.ID}}})
+	for _, email := range testers {
+		have, err := c.list(ctx, "/v1/betaTesters", url.Values{"filter[email]": {email}, "limit": {"5"}})
+		if err != nil {
+			return g, err
+		}
+		if len(have) > 0 {
+			err = c.do(ctx, http.MethodPost, "/v1/betaGroups/"+g.ID+"/relationships/betaTesters", nil, map[string][]ref{"data": {{"betaTesters", have[0].ID}}}, nil)
+		} else {
+			_, err = c.create(ctx, resource{Type: "betaTesters", Attributes: map[string]any{"email": email}, Relationships: map[string]json.RawMessage{"betaGroups": groups}})
+		}
+		if err != nil {
+			return g, fmt.Errorf("group %s made, but tester %s: %w", name, email, err)
+		}
+	}
+	return g, nil
+}

@@ -90,8 +90,39 @@ func (f *fakeASC) handler(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(in.Data)
 		w.WriteHeader(201)
 		data(string(b))
-	case "POST /v1/betaGroups/g1/relationships/builds", "POST /v1/betaGroups/g2/relationships/builds":
+	case "POST /v1/betaGroups/g1/relationships/builds":
+		w.WriteHeader(422) // like Apple, for an internal group
+		io.WriteString(w, `{"errors":[{"code":"ENTITY_ERROR","detail":"Cannot add internal group to a build"}]}`)
+	case "POST /v1/betaGroups/g2/relationships/builds", "POST /v1/builds/b2/relationships/betaGroups",
+		"POST /v1/betaGroups/new-betaGroups/relationships/betaTesters":
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.calls[len(f.calls)-1] += " " + string(body)
+		f.mu.Unlock()
 		w.WriteHeader(204)
+	case "POST /v1/betaGroups", "POST /v1/betaTesters":
+		body, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.calls[len(f.calls)-1] += " " + string(body)
+		f.mu.Unlock()
+		var in struct{ Data resource }
+		json.Unmarshal(body, &in)
+		in.Data.ID = "new-" + in.Data.Type
+		b, _ := json.Marshal(in.Data)
+		w.WriteHeader(201)
+		data(string(b))
+	case "GET /v1/betaGroups/g1/betaTesters":
+		data(`[{"type":"betaTesters","id":"t1","attributes":{"email":"anna@example.com"}}]`)
+	case "GET /v1/users":
+		data(`[{"type":"users","id":"u1","attributes":{"firstName":"Anna","lastName":"Example","username":"anna@example.com","roles":["ADMIN"]}}]`)
+	case "GET /v1/betaTesters":
+		if r.URL.Query().Get("filter[email]") == "known@example.com" {
+			data(`[{"type":"betaTesters","id":"t1"}]`)
+		} else {
+			data(`[]`)
+		}
+	case "GET /v1/builds/b2/buildBetaDetail":
+		data(`{"type":"buildBetaDetails","id":"d","attributes":{"internalBuildState":"IN_BETA_TESTING"}}`)
 	case "GET /v1/apps/app1/appStoreVersions":
 		data(`[{"type":"appStoreVersions","id":"v1","attributes":{"versionString":"1.0","appVersionState":"PREPARE_FOR_SUBMISSION"}}]`)
 	case "GET /v1/appStoreVersions/v1/appStoreVersionLocalizations":
@@ -175,15 +206,15 @@ func TestTestflightSetsWhatsNewAndGroups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"POST /v1/betaBuildLocalizations", "POST /v1/betaGroups/g2/relationships/builds"} {
+	for _, want := range []string{"POST /v1/betaBuildLocalizations", "POST /v1/betaGroups/g2/relationships/builds", `POST /v1/builds/b2/relationships/betaGroups {"data":[{"type":"betaGroups","id":"g1"}]}`} {
 		if !f.called(want) {
 			t.Errorf("not called: %s; calls: %v", want, f.calls)
 		}
 	}
 	if f.called("POST /v1/betaGroups/g1/relationships/builds") {
-		t.Error("the internal group was posted to; Apple answers 422")
+		t.Error("the internal group's side was posted to; Apple answers 422")
 	}
-	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "Team (internal) has every build already") {
+	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "added to Team (internal)") || !strings.Contains(out, "TestFlight internal IN_BETA_TESTING") {
 		t.Errorf("result: %s", out)
 	}
 	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "Friends (external") {
@@ -191,8 +222,8 @@ func TestTestflightSetsWhatsNewAndGroups(t *testing.T) {
 	}
 
 	_, _, err = s.testflight(context.Background(), nil, testflightIn{Project: "app", Groups: []string{"Nobody"}})
-	if err == nil || !strings.Contains(err.Error(), "Team, Friends") {
-		t.Errorf("unknown group: want the list of groups, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "Team, Friends") || !strings.Contains(err.Error(), "new_group") {
+		t.Errorf("unknown group: want the list of groups and how to create one, got %v", err)
 	}
 }
 
@@ -272,5 +303,46 @@ func TestASCFromEnv(t *testing.T) {
 	none.ascFromEnv(func(string) string { return "" })
 	if none.AppStoreConnect != nil {
 		t.Error("no variables set: the tools must stay off")
+	}
+}
+
+func TestTestflightCreatesAnInternalGroupWithTesters(t *testing.T) {
+	s, f, _ := newFakeASC(t)
+	res, _, err := s.testflight(context.Background(), nil, testflightIn{Project: "app", Groups: []string{"Phones"}, NewGroup: "internal", Testers: []string{"known@example.com", "new@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`POST /v1/betaGroups {"data":{"type":"betaGroups","attributes":{"hasAccessToAllBuilds":false,"isInternalGroup":true,"name":"Phones"}`,
+		`POST /v1/betaGroups/new-betaGroups/relationships/betaTesters {"data":[{"type":"betaTesters","id":"t1"}]}`,
+		`POST /v1/betaTesters {"data":{"type":"betaTesters","attributes":{"email":"new@example.com"}`,
+		`POST /v1/builds/b2/relationships/betaGroups {"data":[{"type":"betaGroups","id":"new-betaGroups"}]}`,
+	} {
+		if !f.called(want) {
+			t.Errorf("not called: %s; calls: %v", want, f.calls)
+		}
+	}
+	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "created the internal group Phones with 2 tester(s)") {
+		t.Errorf("result: %s", out)
+	}
+	if _, _, err := s.testflight(context.Background(), nil, testflightIn{Project: "app", Groups: []string{"X"}, NewGroup: "public"}); err == nil {
+		t.Error("new_group public accepted")
+	}
+	if _, _, err := s.testflight(context.Background(), nil, testflightIn{Project: "app", Groups: []string{"X"}, NewGroup: "internal", Testers: []string{"nope"}}); err == nil {
+		t.Error("a tester without an email address accepted")
+	}
+}
+
+func TestStatusListsGroupTestersAndUsers(t *testing.T) {
+	s, _, _ := newFakeASC(t)
+	res, _, err := s.appstoreStatus(context.Background(), nil, appstoreStatusIn{Project: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := res.Content[0].(*mcp.TextContent).Text
+	for _, want := range []string{"- Team (internal, gets every build); testers: anna@example.com", "- Friends (external); testers: -", "Anna Example <anna@example.com> [\"ADMIN\"]"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in:\n%s", want, text)
+		}
 	}
 }
