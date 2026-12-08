@@ -97,7 +97,9 @@ func (s *Server) exportCompliance(ctx context.Context, req *mcp.CallToolRequest,
 // encryptionDeclaration returns the app's open declaration with these
 // answers, or makes one.
 func (c *ascClient) encryptionDeclaration(ctx context.Context, appID string, in complianceIn) (resource, bool, error) {
-	ds, err := c.list(ctx, "/v1/apps/"+appID+"/appEncryptionDeclarations", url.Values{"limit": {"50"}})
+	// The live API has no /v1/apps/{id}/appEncryptionDeclarations, which
+	// the OpenAPI spec lists; the filtered list works.
+	ds, err := c.list(ctx, "/v1/appEncryptionDeclarations", url.Values{"filter[app]": {appID}, "limit": {"50"}})
 	if err != nil {
 		return resource{}, false, err
 	}

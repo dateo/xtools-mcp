@@ -371,7 +371,10 @@ func TestExportComplianceReusesADeclarationAndLinksTheBuild(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		switch r.Method + " " + r.URL.Path {
-		case "GET /v1/apps/app1/appEncryptionDeclarations":
+		case "GET /v1/appEncryptionDeclarations":
+			if r.URL.Query().Get("filter[app]") != "app1" {
+				t.Errorf("filter: %v", r.URL.Query())
+			}
 			io.WriteString(w, `{"data":[{"type":"appEncryptionDeclarations","id":"d-old","attributes":{"containsThirdPartyCryptography":true,"containsProprietaryCryptography":false,"availableOnFrenchStore":false,"appEncryptionDeclarationState":"`+declState+`"}}]}`)
 		case "POST /v1/appEncryptionDeclarations":
 			created++
