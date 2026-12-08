@@ -288,3 +288,52 @@ func TestToken(t *testing.T) {
 		t.Fatal("isLoopback")
 	}
 }
+
+func TestPreBuildRunsBeforeXtoolWithSDK(t *testing.T) {
+	cfg, calls := fakeTools(t, "")
+	home := t.TempDir()
+	// The SDK sits behind a symlink, as SwiftPM installs it.
+	real := filepath.Join(home, "sdks", "darwin.xtoolsdk", "Developer", "Platforms", "iPhoneOS.platform", "Developer", "SDKs", "iPhoneOS27.1.sdk")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(real, "SDKSettings.json"), []byte("{}"), 0o644)
+	os.MkdirAll(filepath.Join(home, ".swiftpm", "swift-sdks"), 0o755)
+	os.Symlink(filepath.Join(home, "sdks", "darwin.xtoolsdk"), filepath.Join(home, ".swiftpm", "swift-sdks", "darwin.artifactbundle"))
+	t.Setenv("CFFIXED_USER_HOME", home)
+
+	script := filepath.Join(t.TempDir(), "pre.sh")
+	os.WriteFile(script, []byte("#!/bin/sh\necho \"pre $* SDKROOT=$SDKROOT\" >> "+calls+"\n"), 0o755)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "clang"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	cfg.Projects["app"].PreBuild = []string{script, "SDK={sdkroot}", "CC={clang}", "T={toolset}"}
+	s := newServer(cfg)
+	first, _, err := s.build(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}, buildIn{Project: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, _ := os.ReadFile(calls)
+	if len(log) == 0 {
+		t.Fatalf("nothing ran: %s", first.Content[0].(*mcp.TextContent).Text)
+	}
+	lines := strings.Split(strings.TrimSpace(string(log)), "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "pre SDK=") || !strings.HasPrefix(lines[1], "xtool dev build") {
+		t.Fatalf("calls: %q", lines)
+	}
+	wantT := " T=" + filepath.Join(home, ".swiftpm", "swift-sdks", "darwin.artifactbundle", "toolset", "bin")
+	if !strings.Contains(lines[0], "iPhoneOS27.1.sdk CC="+filepath.Join(bin, "clang")+wantT+" SDKROOT=") || !strings.HasSuffix(lines[0], "iPhoneOS27.1.sdk") {
+		t.Errorf("placeholder or SDKROOT not set: %q", lines[0])
+	}
+
+	// A failing pre_build stops the build before xtool.
+	os.WriteFile(script, []byte("#!/bin/sh\necho broken\nexit 3\n"), 0o755)
+	os.Remove(calls)
+	res, _, _ := s.build(context.Background(), &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{}}, buildIn{Project: "app"})
+	if log, _ := os.ReadFile(calls); strings.Contains(string(log), "xtool dev build") {
+		t.Error("xtool ran after a failed pre_build")
+	}
+	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "pre_build failed") {
+		t.Errorf("result: %s", out)
+	}
+}

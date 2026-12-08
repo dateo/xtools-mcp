@@ -99,6 +99,13 @@ type Project struct {
 	// Process is the app's process name for the logs; defaults to
 	// xtool.yml's product.
 	Process string `json:"process,omitempty"`
+	// PreBuild is a command (program and arguments, no shell) run in the
+	// project folder before each xtool build, e.g. to build a static library
+	// for iOS that SwiftPM links. In its arguments {sdkroot} becomes the
+	// iPhoneOS SDK of xtool's Darwin SDK, {toolset} that SDK's toolset/bin
+	// (lipo, strip) and {clang} the clang on the PATH;
+	// it also gets SDKROOT and CC. Only the config sets it, never a tool call.
+	PreBuild []string `json:"pre_build,omitempty"`
 }
 
 func loadConfig(path string) (*Config, error) {
@@ -188,6 +195,9 @@ func (c *Config) normalize() error {
 		}
 		if p == nil || !filepath.IsAbs(p.Path) {
 			return fmt.Errorf("config: project %q needs an absolute path", name)
+		}
+		if len(p.PreBuild) > 0 && p.PreBuild[0] == "" {
+			return fmt.Errorf("config: project %q: pre_build needs a program", name)
 		}
 		yml, err := os.ReadFile(filepath.Join(p.Path, "xtool.yml"))
 		if err != nil {

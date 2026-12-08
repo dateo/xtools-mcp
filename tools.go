@@ -723,7 +723,16 @@ func (s *Server) xtool(ctx context.Context, req *mcp.CallToolRequest, project, d
 			}
 		}()
 	}
-	r := run(ctx, dir, timeout, func(l string) { last.Store(l); count.Add(1) }, s.cfg.Xtool, args...)
+	onLine := func(l string) { last.Store(l); count.Add(1) }
+	var r result
+	pre, err := s.preBuild(ctx, project, dir, timeout, onLine, args)
+	switch {
+	case err != nil:
+		r = result{Exit: -1, Err: err, Output: pre}
+	default:
+		r = run(ctx, dir, timeout, onLine, s.cfg.Xtool, args...)
+		r.Output = pre + r.Output
+	}
 	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err == nil {
 		_ = os.WriteFile(s.logPath(project), []byte(r.Output), 0o600)
 	}

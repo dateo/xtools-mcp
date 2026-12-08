@@ -38,6 +38,7 @@ refused.[^config]
 | `projects.*.bundle_id` | `bundleID` of `xtool.yml` | The app's bundle ID |
 | `projects.*.installed_bundle_id` | looked up | The bundle ID on the device, if the lookup with `ideviceinstaller` does not find it |
 | `projects.*.process` | `product` of `xtool.yml` | The app's process name, for `logs` |
+| `projects.*.pre_build` | none | A command (program and arguments, no shell) run in the project folder before each xtool build. `{sdkroot}`, `{toolset}` and `{clang}` in it become xtool's iPhoneOS SDK, its `toolset/bin` and clang; it also gets `SDKROOT`, `CC` and Go on the `PATH` |
 | `udid` | the only connected device | The device to use when a call names none |
 | `xtool` | `xtool` | The xtool binary |
 | `idevicesyslog` | `idevicesyslog` | For `logs` |

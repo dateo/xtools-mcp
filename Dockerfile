@@ -17,7 +17,7 @@ LABEL org.opencontainers.image.title="xtools-mcp" \
       org.opencontainers.image.licenses="Apache-2.0"
 ARG XTOOL_VERSION=1.24.0
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl squashfs-tools libimobiledevice-utils ideviceinstaller zip unzip \
+ && apt-get install -y --no-install-recommends ca-certificates curl squashfs-tools libimobiledevice-utils ideviceinstaller zip unzip make patch rsync \
  && rm -rf /var/lib/apt/lists/*
 # Apple Root CA, which Linux CA bundles leave out: go-ios asks
 # gs.apple.com (signed by it) to personalize the developer disk image.
@@ -42,6 +42,19 @@ RUN set -eux; arch="$(uname -m)"; f=/tmp/xtool.AppImage; \
 # build here, not a packaging step on the user's machine.
 RUN for t in swift zip unzip tar cp chmod idevicesyslog ideviceinstaller; do \
       command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }; done
+# Go and rcodesign: a project's pre_build may build Go code for iOS (cgo
+# with the SDK's clang), and appstore_upload signs for distribution.
+COPY --from=build /usr/local/go /usr/local/go
+ENV PATH=$PATH:/usr/local/go/bin
+ARG RCODESIGN_VERSION=0.29.0
+ARG RCODESIGN_SHA256_x86_64=dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+RUN set -eux; arch="$(uname -m)"; [ "$arch" = x86_64 ] || { echo "rcodesign: no pinned checksum for $arch" >&2; exit 1; }; \
+    n="apple-codesign-${RCODESIGN_VERSION}-${arch}-unknown-linux-musl"; \
+    curl -fsSL -o /tmp/rcodesign.tgz "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${RCODESIGN_VERSION}/${n}.tar.gz"; \
+    echo "${RCODESIGN_SHA256_x86_64}  /tmp/rcodesign.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/rcodesign.tgz -C /tmp; install -m 0755 "/tmp/${n}/rcodesign" /usr/local/bin/rcodesign; \
+    install -D -m 0644 "/tmp/${n}/COPYING" /usr/share/doc/rcodesign/COPYING; rm -rf /tmp/rcodesign.tgz "/tmp/${n}"; \
+    rcodesign --version; go version
 COPY --from=build /xtools-mcp /usr/local/bin/xtools-mcp
 COPY LICENSE /usr/share/doc/xtools-mcp/LICENSE
 

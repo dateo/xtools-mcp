@@ -48,6 +48,11 @@ type result struct {
 // wait for an answer), in its own process group so a cancel or timeout
 // ends the compiler's children too. Each line of output goes to onLine.
 func run(ctx context.Context, dir string, timeout time.Duration, onLine func(string), name string, args ...string) result {
+	return runEnv(ctx, dir, timeout, nil, onLine, name, args...)
+}
+
+// runEnv is run with extra environment variables (KEY=value).
+func runEnv(ctx context.Context, dir string, timeout time.Duration, env []string, onLine func(string), name string, args ...string) result {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
@@ -56,7 +61,7 @@ func run(ctx context.Context, dir string, timeout time.Duration, onLine func(str
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = 10 * time.Second
-	cmd.Env = append(os.Environ(), "NO_COLOR=1", "TERM=dumb")
+	cmd.Env = append(append(os.Environ(), "NO_COLOR=1", "TERM=dumb"), env...)
 
 	var buf lockedBuffer
 	lines := &lineWriter{fn: onLine}
