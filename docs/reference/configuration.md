@@ -104,6 +104,10 @@ higher.[^config]
 | `app_store_connect.key_path` | required | The `.p8` file, an absolute path; make it readable only by the server's user (`chmod 600`) |
 | `app_store_connect.base_url` | `https://api.appstoreconnect.apple.com` | For tests |
 
+`XTOOLS_MCP_ASC_KEY_ID`, `XTOOLS_MCP_ASC_ISSUER_ID` and
+`XTOOLS_MCP_ASC_KEY_PATH` set these three keys from the environment, over
+the file, for example from a compose `.env`. Any of them turns the tools on.
+
 The server signs a token with the key for each 15 minutes; the key never
 leaves the host. Anyone who can call the tools can change the projects'
 apps in TestFlight and their listings, but not submit them for review.

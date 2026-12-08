@@ -112,7 +112,30 @@ func loadConfig(path string) (*Config, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	c.ascFromEnv(os.Getenv)
 	return &c, c.normalize()
+}
+
+// ascFromEnv takes the App Store Connect key from XTOOLS_MCP_ASC_KEY_ID,
+// XTOOLS_MCP_ASC_ISSUER_ID and XTOOLS_MCP_ASC_KEY_PATH where they are set,
+// over the config file, so a compose .env can hold them. Any of them turns
+// the App Store Connect tools on.
+func (c *Config) ascFromEnv(getenv func(string) string) {
+	vars := map[string]func(*AppStoreConnect) *string{
+		"XTOOLS_MCP_ASC_KEY_ID":    func(a *AppStoreConnect) *string { return &a.KeyID },
+		"XTOOLS_MCP_ASC_ISSUER_ID": func(a *AppStoreConnect) *string { return &a.IssuerID },
+		"XTOOLS_MCP_ASC_KEY_PATH":  func(a *AppStoreConnect) *string { return &a.KeyPath },
+	}
+	for name, field := range vars {
+		v := strings.TrimSpace(getenv(name))
+		if v == "" {
+			continue
+		}
+		if c.AppStoreConnect == nil {
+			c.AppStoreConnect = &AppStoreConnect{}
+		}
+		*field(c.AppStoreConnect) = v
+	}
 }
 
 func (c *Config) normalize() error {
