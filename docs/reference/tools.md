@@ -240,7 +240,7 @@ users); and its App Store versions with their state and languages.
 | `project` | required |
 | `build` | the build number; default the newest processed build |
 | `groups` | TestFlight group names; ask the person which ones |
-| `new_group` | `internal` or `external`: create the named groups that do not exist yet, as this kind |
+| `new_group` | `internal` or `external`: create the named groups that do not exist yet, as this kind; internal ones get every build |
 | `testers` | emails of testers for the groups this call creates; for an internal group, App Store Connect users |
 | `whats_new` | What to Test, up to 4000 characters |
 | `locale` | the language of `whats_new`, default `en-US` |
@@ -248,9 +248,13 @@ users); and its App Store versions with their state and languages.
 Needs `groups`, `whats_new` or both, and a build in state `VALID`. A group
 that does not exist is an error naming the app's groups, unless
 `new_group` says to create it; create one only when the person said so.
-The tool adds the build to each group and reports each group it could not
-add it to, then the build's internal TestFlight state. External groups get
-the build after Apple's beta review, which the tool does not request.
+The tool adds the build to each external group; their testers get it after
+Apple's beta review, which the tool does not request. Apple's API cannot add
+a build to an internal group (it answers 422 from either side): an internal
+group with access to all builds has every build already, for the others a
+person adds it in App Store Connect. So an internal group this tool creates
+gets every build. The result names each group it could not add the build
+to, then the build's internal TestFlight state.
 
 ### appstore_listing
 
