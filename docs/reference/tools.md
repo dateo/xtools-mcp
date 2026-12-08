@@ -315,10 +315,13 @@ compliance.
 | `description` | what the encryption is for, when a new declaration is needed |
 
 The answers are the app owner's legal statement. The calling agent asks the
-person for each of them every time; the tool never fills one in. With
-non-exempt encryption, it reuses the app's open encryption declaration with
-the same answers or makes one, and links the build to it. It reports the
-build's TestFlight state afterwards.
+person for each of them every time; the tool never fills one in. Apple
+takes an encryption declaration only where documents are due: for
+proprietary algorithms the tool reuses the app's open declaration with the
+same answers or makes one, and links the build to it. Standard algorithms
+outside France need none; then only the build's answer is set. The tool
+reports the build's TestFlight state afterwards, and `appstore_status`
+shows each build's answer and TestFlight state.
 
 ## Limits
 
