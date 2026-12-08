@@ -72,7 +72,10 @@ func (s *Server) exportCompliance(ctx context.Context, req *mcp.CallToolRequest,
 	}
 	var b strings.Builder
 	patch := resource{Type: "builds", ID: build.ID, Attributes: map[string]any{"usesNonExemptEncryption": in.NonExemptEncryption}}
-	if in.NonExemptEncryption {
+	// Apple takes a declaration only where documents are due: proprietary
+	// algorithms, or standard ones on the French store (refused above).
+	// Standard algorithms elsewhere need none; the build's answer is all.
+	if in.NonExemptEncryption && in.ProprietaryCryptography {
 		decl, made, err := c.encryptionDeclaration(ctx, app.ID, in)
 		if err != nil {
 			return nil, nil, err
@@ -82,6 +85,8 @@ func (s *Server) exportCompliance(ctx context.Context, req *mcp.CallToolRequest,
 		}
 		fmt.Fprintf(&b, "Declaration %s (%s): third-party algorithms %v, proprietary %v, French store no.\n", decl.ID, decl.str("appEncryptionDeclarationState"), in.ThirdPartyCryptography, in.ProprietaryCryptography)
 		patch.Relationships = map[string]json.RawMessage{"appEncryptionDeclaration": rel("appEncryptionDeclarations", decl.ID)}
+	} else if in.NonExemptEncryption {
+		b.WriteString("Standard algorithms outside France: Apple needs no declaration or documents.\n")
 	}
 	if err := c.update(ctx, patch); err != nil {
 		return nil, nil, err

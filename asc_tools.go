@@ -153,7 +153,16 @@ func (s *Server) appstoreStatus(ctx context.Context, req *mcp.CallToolRequest, i
 		if v, _ := x.Attributes["expired"].(bool); v {
 			expired = ", expired"
 		}
-		fmt.Fprintf(&b, "- %s: %s, uploaded %s%s\n", x.str("version"), x.str("processingState"), x.str("uploadedDate"), expired)
+		compliance := "export compliance unanswered"
+		if v, ok := x.Attributes["usesNonExemptEncryption"].(bool); ok {
+			compliance = fmt.Sprintf("non-exempt encryption %v", v)
+		}
+		testflight := ""
+		var detail resource
+		if err := c.do(ctx, http.MethodGet, "/v1/builds/"+x.ID+"/buildBetaDetail", nil, nil, &detail); err == nil && detail.str("internalBuildState") != "" {
+			testflight = ", TestFlight internal " + detail.str("internalBuildState")
+		}
+		fmt.Fprintf(&b, "- %s: %s, uploaded %s%s; %s%s\n", x.str("version"), x.str("processingState"), x.str("uploadedDate"), expired, compliance, testflight)
 	}
 
 	groups, err := c.list(ctx, "/v1/apps/"+app.ID+"/betaGroups", url.Values{"limit": {"50"}})

@@ -375,7 +375,7 @@ func TestExportComplianceReusesADeclarationAndLinksTheBuild(t *testing.T) {
 			if r.URL.Query().Get("filter[app]") != "app1" {
 				t.Errorf("filter: %v", r.URL.Query())
 			}
-			io.WriteString(w, `{"data":[{"type":"appEncryptionDeclarations","id":"d-old","attributes":{"containsThirdPartyCryptography":true,"containsProprietaryCryptography":false,"availableOnFrenchStore":false,"appEncryptionDeclarationState":"`+declState+`"}}]}`)
+			io.WriteString(w, `{"data":[{"type":"appEncryptionDeclarations","id":"d-old","attributes":{"containsThirdPartyCryptography":false,"containsProprietaryCryptography":true,"availableOnFrenchStore":false,"appEncryptionDeclarationState":"`+declState+`"}}]}`)
 		case "POST /v1/appEncryptionDeclarations":
 			created++
 			w.WriteHeader(201)
@@ -390,7 +390,16 @@ func TestExportComplianceReusesADeclarationAndLinksTheBuild(t *testing.T) {
 			inner.ServeHTTP(w, r)
 		}
 	})
-	in := complianceIn{Project: "app", Build: "202612081200", NonExemptEncryption: true, ThirdPartyCryptography: true}
+	// Standard algorithms outside France: no declaration, only the build.
+	std := complianceIn{Project: "app", Build: "202612081200", NonExemptEncryption: true, ThirdPartyCryptography: true}
+	if _, _, err := s.exportCompliance(context.Background(), nil, std); err != nil {
+		t.Fatal(err)
+	}
+	if pj, _ := json.Marshal(patch); !strings.Contains(string(pj), `"usesNonExemptEncryption":true`) || strings.Contains(string(pj), "appEncryptionDeclaration") || created != 0 {
+		t.Errorf("standard algorithms: patch %s, created %d", pj, created)
+	}
+
+	in := complianceIn{Project: "app", Build: "202612081200", NonExemptEncryption: true, ProprietaryCryptography: true}
 	res, _, err := s.exportCompliance(context.Background(), nil, in)
 	if err != nil {
 		t.Fatal(err)
