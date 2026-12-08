@@ -14,8 +14,14 @@ sources:
   - id: device
     resource: "https://github.com/dateo/xtools-mcp/blob/main/device.go"
     title: "Device control through go-ios"
-timestamp: "2026-12-07T07:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+  - id: asc
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/asc_tools.go"
+    title: "The App Store Connect tools"
+  - id: assets
+    resource: "https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect"
+    title: "Uploading assets to App Store Connect"
+timestamp: "2026-12-08T08:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-08T08:00:00Z }
 ---
 
 # Tools
@@ -38,6 +44,10 @@ default is the configured `udid`, else the only connected device.
 | `tap`, `swipe` | go-ios, CoreDevice digitizer (device control, iOS 27) | touches the screen |
 | `press_button` | go-ios, CoreDevice buttons (device control, iOS 27) | presses a button |
 | `set_pasteboard` | go-ios, pasteboard service (device control) | replaces the pasteboard |
+| `appstore_status` | App Store Connect API (`app_store_connect` only) | no |
+| `testflight` | App Store Connect API | TestFlight groups and What to Test |
+| `appstore_listing` | App Store Connect API | the listing of a version in preparation |
+| `appstore_screenshots` | App Store Connect API | the screenshots of a version in preparation |
 
 With `device_control` in the [configuration](configuration.md#device-control),
 `launch` (also the one at the end of `run`) goes through go-ios instead of
@@ -205,6 +215,62 @@ Numbered lines of the last `build` or `run` of the project.
 Removes the app with all its data. Without `confirm` equal to the project
 name it refuses and changes nothing.
 
+## App Store Connect
+
+With `app_store_connect` in the [configuration](configuration.md#app-store-connect)
+four more tools prepare a release in App Store Connect.[^asc] They find
+the app by the project's bundle ID; its record must exist (Apple's API
+cannot create one). None of them submits anything for review: a person
+does that in App Store Connect.
+
+### appstore_status
+
+The app's eight newest builds with their processing state, its TestFlight
+groups (internal or external), and its App Store versions with their state
+and languages.
+
+### testflight
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `build` | the build number; default the newest processed build |
+| `groups` | TestFlight group names |
+| `whats_new` | What to Test, up to 4000 characters |
+| `locale` | the language of `whats_new`, default `en-US` |
+
+Needs `groups`, `whats_new` or both, and a build in state `VALID`.
+Internal groups get the build at once; external ones after Apple's beta
+review, which the tool does not request.
+
+### appstore_listing
+
+| Input | |
+| --- | --- |
+| `project`, `version` | required; `version` such as `1.2` |
+| `locale` | default `en-US` |
+| `description`, `keywords`, `promotional_text`, `whats_new`, `support_url`, `marketing_url` | the listing in that language |
+| `copyright` | for the version |
+| `build` | a processed build to attach |
+
+Creates the version when the app has none with that number. Only the
+fields given change. Apple refuses `whats_new` on an app's first version.
+
+### appstore_screenshots
+
+| Input | |
+| --- | --- |
+| `project`, `version` | required |
+| `display_type` | Apple's name, such as `APP_IPHONE_67` or `APP_IPAD_PRO_3GEN_129` |
+| `files` | 1 to 10 PNG or JPEG files, relative to the project folder |
+| `locale` | default `en-US` |
+| `replace` | remove the set's current screenshots first |
+
+Each file is reserved, sent in the parts Apple names, and committed with
+its MD5, as Apple describes.[^assets] Files must stay inside the project
+folder, also through symlinks, and be at most 20 MB. Apple then checks
+the pixel size against the display type.
+
 ## Limits
 
 - One `build` or `run` at a time; another is refused with what is
@@ -219,7 +285,11 @@ name it refuses and changes nothing.
 - `tools`: [The MCP tools](https://github.com/dateo/xtools-mcp/blob/main/tools.go)
 - `run`: [Running commands and reading their output](https://github.com/dateo/xtools-mcp/blob/main/run.go)
 - `device`: [Device control through go-ios](https://github.com/dateo/xtools-mcp/blob/main/device.go)
+- `asc`: [The App Store Connect tools](https://github.com/dateo/xtools-mcp/blob/main/asc_tools.go)
+- `assets`: [Uploading assets to App Store Connect](https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect)
 
 [^tools]: The MCP tools
 [^run]: Running commands and reading their output
 [^device]: Device control through go-ios
+[^asc]: The App Store Connect tools
+[^assets]: Uploading assets to App Store Connect

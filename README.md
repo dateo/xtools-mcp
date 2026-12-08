@@ -51,6 +51,7 @@ With Docker, see [Run in Docker](docs/how-to/docker.md); the image is
 | `logs` | The app's device log for 1 to 120 seconds |
 | `build_log` | Lines of the last build's full output |
 | `uninstall` | Remove the app and its data (needs confirmation) |
+| `appstore_status`, `testflight`, `appstore_listing`, `appstore_screenshots` | With an App Store Connect key: TestFlight groups and notes, the store listing and screenshots; submitting for review stays manual |
 
 Details in [Tools](docs/reference/tools.md).
 

@@ -3,7 +3,7 @@
  *
  * Project: xtools-mcp
  * Created: 2026-12-07
- * Updated: 2026-12-07
+ * Updated: 2026-12-08
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -53,6 +53,22 @@ type Config struct {
 	// DeviceControl turns on the tools that act on the phone itself
 	// (screenshot, launch through CoreDevice, kill). Absent: off.
 	DeviceControl *DeviceControl `json:"device_control,omitempty"`
+	// AppStoreConnect turns on the tools that change the projects' apps in
+	// App Store Connect (TestFlight, store listing, screenshots). Absent: off.
+	AppStoreConnect *AppStoreConnect `json:"app_store_connect,omitempty"`
+}
+
+// AppStoreConnect is a team API key (Users and Access, Integrations, Team
+// Keys) with the App Manager role or higher.
+type AppStoreConnect struct {
+	KeyID    string `json:"key_id"`
+	IssuerID string `json:"issuer_id"`
+	// KeyPath is the AuthKey_<key ID>.p8 file; keep it readable only by
+	// the server's user.
+	KeyPath string `json:"key_path"`
+	// BaseURL is the API's address (default
+	// https://api.appstoreconnect.apple.com); for tests.
+	BaseURL string `json:"base_url,omitempty"`
 }
 
 // DeviceControl configures go-ios, which reaches the phone's developer
@@ -130,6 +146,14 @@ func (c *Config) normalize() error {
 			if !bundleIDPattern.MatchString(id) {
 				return fmt.Errorf("config: device_control.bundle_ids: %q is not a bundle ID", id)
 			}
+		}
+	}
+	if a := c.AppStoreConnect; a != nil {
+		if a.KeyID == "" || a.IssuerID == "" || !filepath.IsAbs(a.KeyPath) {
+			return fmt.Errorf("config: app_store_connect needs key_id, issuer_id and an absolute key_path")
+		}
+		if a.BaseURL == "" {
+			a.BaseURL = "https://api.appstoreconnect.apple.com"
 		}
 	}
 	if len(c.Projects) == 0 {
