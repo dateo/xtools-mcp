@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"howett.net/plist"
 )
 
@@ -356,5 +357,67 @@ func TestUploadBuildSendsTheIPAAndWaits(t *testing.T) {
 	state, notes, err := c.buildUploadState(context.Background(), up.ID, time.Minute, time.Millisecond)
 	if err != nil || state != "COMPLETE" || len(notes) != 1 || !strings.Contains(notes[0], "W1") {
 		t.Errorf("state %q notes %v err %v", state, notes, err)
+	}
+}
+
+func TestExportComplianceReusesADeclarationAndLinksTheBuild(t *testing.T) {
+	s, f, _ := newFakeASC(t)
+	var mu sync.Mutex
+	var patch map[string]any
+	created := 0
+	declState := "APPROVED"
+	inner := f.srv.Config.Handler
+	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/apps/app1/appEncryptionDeclarations":
+			io.WriteString(w, `{"data":[{"type":"appEncryptionDeclarations","id":"d-old","attributes":{"containsThirdPartyCryptography":true,"containsProprietaryCryptography":false,"availableOnFrenchStore":false,"appEncryptionDeclarationState":"`+declState+`"}}]}`)
+		case "POST /v1/appEncryptionDeclarations":
+			created++
+			w.WriteHeader(201)
+			io.WriteString(w, `{"data":{"type":"appEncryptionDeclarations","id":"d-new","attributes":{"appEncryptionDeclarationState":"CREATED"}}}`)
+		case "PATCH /v1/builds/b2":
+			var in struct{ Data map[string]any }
+			json.NewDecoder(r.Body).Decode(&in)
+			patch = in.Data
+		case "GET /v1/builds/b2/buildBetaDetail":
+			io.WriteString(w, `{"data":{"type":"buildBetaDetails","id":"x","attributes":{"internalBuildState":"READY_FOR_BETA_TESTING","externalBuildState":"READY_FOR_BETA_SUBMISSION"}}}`)
+		default:
+			inner.ServeHTTP(w, r)
+		}
+	})
+	in := complianceIn{Project: "app", Build: "202612081200", NonExemptEncryption: true, ThirdPartyCryptography: true}
+	res, _, err := s.exportCompliance(context.Background(), nil, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pj, _ := json.Marshal(patch)
+	if !strings.Contains(string(pj), `"usesNonExemptEncryption":true`) || !strings.Contains(string(pj), `"id":"d-old"`) || created != 0 {
+		t.Errorf("patch %s, created %d", pj, created)
+	}
+	if out := res.Content[0].(*mcp.TextContent).Text; !strings.Contains(out, "READY_FOR_BETA_TESTING") {
+		t.Errorf("result: %s", out)
+	}
+
+	// A rejected declaration is not reused; a new one needs a description.
+	declState = "REJECTED"
+	if _, _, err := s.exportCompliance(context.Background(), nil, in); err == nil || !strings.Contains(err.Error(), "description") {
+		t.Errorf("no description: %v", err)
+	}
+	in.Description = "VPN tunnel (WireGuard)"
+	if _, _, err := s.exportCompliance(context.Background(), nil, in); err != nil || created != 1 {
+		t.Errorf("new declaration: %v, created %d", err, created)
+	}
+
+	// Answers are never filled in.
+	for _, bad := range []complianceIn{
+		{Project: "app", Build: "202612081200", NonExemptEncryption: true},
+		{Project: "app", Build: "202612081200", ThirdPartyCryptography: true},
+		{Project: "app", Build: "202612081200", NonExemptEncryption: true, ThirdPartyCryptography: true, FrenchStore: true},
+	} {
+		if _, _, err := s.exportCompliance(context.Background(), nil, bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
 	}
 }
