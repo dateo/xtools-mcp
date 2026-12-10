@@ -17,8 +17,8 @@ sources:
   - id: dockerfile
     resource: "https://github.com/dateo/xtools-mcp/blob/main/Dockerfile"
     title: "The container image"
-timestamp: "2026-12-07T07:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+timestamp: "2026-12-10T14:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T14:00:00Z }
 ---
 
 # Architecture
@@ -45,6 +45,9 @@ flowchart LR
   command line.[^tools]
 - **xtool** compiles a project with SwiftPM and the Darwin SDK, signs it
   with the account it is signed in with, installs it and launches it.
+  Between xtool's build and its install, xtools-mcp compiles the app's
+  asset catalogs into `Assets.car`, which xtool cannot do on Linux; see
+  [Use asset catalogs](how-to/asset-catalogs.md).
 - **idevicesyslog** and **ideviceinstaller** (libimobiledevice) read the
   device log and find the bundle ID xtool installed an app under.
 - **usbmuxd** on the host owns the USB connection to the phone. In the

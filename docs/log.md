@@ -2,6 +2,11 @@
 
 ## 2026-12-10
 
+* **Update**: `run` stops the app before `xtool install`, since iOS
+  finishes an update of a running app only when it quits;
+  [Troubleshooting](troubleshooting.md) covers an install waiting at
+  "Installing 100%" and missing catalog assets, and
+  [Architecture](architecture.md) says where catalogs are compiled.
 * **Update**: Asset catalogs: `build`, `run` and `appstore_upload` compile
   the `.xcassets` folders xtool copies into the app (image and color sets)
   into `Assets.car`, with a warning for each asset left out; `run` installs

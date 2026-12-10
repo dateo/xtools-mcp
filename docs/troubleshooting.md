@@ -4,8 +4,8 @@ title: "Troubleshooting"
 description: "Symptoms of a failing build, install, launch or log read, their likely causes and what to do."
 status: stable
 tags: [runbook, troubleshooting]
-timestamp: "2026-12-07T10:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
+timestamp: "2026-12-10T14:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T14:00:00Z }
 ---
 
 # Troubleshooting
@@ -33,6 +33,8 @@ generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
 | `screenshot` fails with "not available in RSD" | The mounted developer disk image is too old for this iOS | Put a newer personalized image into `ddi_dir`, restart the phone to unmount the old one, and try again |
 | "failed to get signature from Apple … certificate signed by unknown authority" | An image without Apple Root CA, which signs gs.apple.com; Linux CA bundles leave it out | Use an image with this fix; on a host, add Apple Root CA to the system's CA certificates |
 | `tap` fails: "'com.apple.coredevice.hid.indigo' is not available in RSD" | The mounted developer disk image is older than the phone's iOS | Put the `Restore` folder of the matching Xcode's `iOS_DDI.dmg` into `ddi_dir`, see [Device control](reference/configuration.md#device-control) |
+| `run` or `xtool install` waits at "[Installing] 100%" until it times out | iOS finishes an update of a running app only when the app quits | Turn on device control, so `run` stops the app first; without it, close the app on the phone before `run` |
+| The app shows no images or colors from `Assets.xcassets` | The catalog is not in the app as a folder, or a set uses something xtools-mcp leaves out | Check the warnings in the `build` result; see [Use asset catalogs](how-to/asset-catalogs.md) |
 | Build files owned by root | The container runs as root | Set `user:` to the owner of the repositories |
 
 The full output of the last build or run of a project is in
