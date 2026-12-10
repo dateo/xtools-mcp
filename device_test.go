@@ -299,3 +299,22 @@ func TestPersonalizedDDI(t *testing.T) {
 		t.Fatalf("got %q %v", got, ok)
 	}
 }
+
+// iOS finishes an update of a running app only when it quits, so run
+// stops the app before `xtool install`.
+func TestRunStopsTheAppBeforeInstalling(t *testing.T) {
+	t.Setenv("FAKE_OK", "1")
+	cs, f, log := deviceServer(t)
+	out, isErr := call(t, cs, "run", map[string]any{"project": "app"})
+	if isErr || !strings.Contains(out, "Stopped Example before installing") {
+		t.Fatalf("%v %s", isErr, out)
+	}
+	k := slices.Index(f.calls, "kill "+udid+" 42")
+	l := slices.IndexFunc(f.calls, func(c string) bool { return strings.HasPrefix(c, "launch ") })
+	if k < 0 || l < k || slices.Contains(f.calls, "kill "+udid+" 43") {
+		t.Errorf("calls %v", f.calls)
+	}
+	if !strings.Contains(calls(t, log), "xtool install --udid "+udid) {
+		t.Error("no install")
+	}
+}

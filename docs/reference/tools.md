@@ -32,6 +32,9 @@ sources:
   - id: assets
     resource: "https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect"
     title: "Uploading assets to App Store Connect"
+  - id: catalogs
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/catalogs.go"
+    title: "Compiling asset catalogs in a built app"
 timestamp: "2026-12-10T14:00:00Z"
 generated: { by: docs-agent/1, at: 2026-12-10T14:00:00Z }
 ---
@@ -45,8 +48,8 @@ default is the configured `udid`, else the only connected device.
 | Tool | Runs | Changes something |
 | --- | --- | --- |
 | `status` | `xtool sdk status`, `xtool auth status`, `xtool devices --no-wait` | no |
-| `build` | `xtool dev build --configuration …` | the project's build folders |
-| `run` | `xtool dev run --configuration … --udid …`, then `xtool launch` | installs on the phone |
+| `build` | `xtool dev build --configuration …`, then compiles asset catalogs | the project's build folders |
+| `run` | `xtool dev build --configuration …`, asset catalogs, `xtool install --udid … <app>`, then `xtool launch` | installs on the phone |
 | `launch` | `xtool launch --udid … <installed bundle ID>` | starts the app |
 | `logs` | `idevicesyslog -u … --no-colors -p <process> [-m <match>]` | no |
 | `build_log` | reads the saved output | no |
@@ -95,7 +98,13 @@ succeeded and how long it took, and lists:[^run]
 - the number of warnings;
 - a hint for known setup problems (no SDK, not signed in, a certificate to
   revoke);
-- the last 60 lines of the output.
+- the last 60 lines of the output, then what happened to the asset
+  catalogs.
+
+After a successful build, the raw asset catalogs (`*.xcassets`) that xtool
+copied into the app become an `Assets.car` in each bundle that holds them;
+every asset left out is a `warning:` line. See
+[Use asset catalogs](../how-to/asset-catalogs.md).[^catalogs]
 
 A failed build is an error result. The whole output is saved for
 `build_log`.
@@ -109,8 +118,17 @@ A failed build is an error result. The whole output is saved for
 | `udid` | optional |
 | `no_launch` | install only |
 
-Builds, signs, installs and then launches the app, and reports like
-`build`. If the launch fails, the result says so; the app stays installed.
+Builds like `build` (asset catalogs included), signs and installs the
+app with `xtool install`, then launches it, and reports like `build`.
+`xtool dev run` would install the app before its catalogs are compiled; it
+is `xtool dev build` followed by the installer that `xtool install` runs,
+so `run` calls those two.[^catalogs] If the launch fails, the result says so; the app stays installed.
+
+iOS finishes an update of a running app only after the app quits. Until
+then `xtool install` (and `xtool dev run`) waits at "[Installing] 100%".
+With device control on, `run` stops the app before it installs. Without
+device control, close the app on the phone first. If the install times
+out at that point, the result says so.
 
 ## launch
 
@@ -407,7 +425,9 @@ The tool builds for release and works on a copy in
    (`YYYYMMDDHHMM`), and the `DTXcode` and `DTXcodeBuild` of the Xcode that
    xtool's SDK came from.
 2. The app gets an `Assets.car` with its 1024 pixel icon, the 120 and 152
-   pixel icons and `CFBundleIcons`, as Xcode makes them.
+   pixel icons and `CFBundleIcons`, as Xcode makes them. The asset
+   catalogs xtool copied into the app are compiled as in `build`; the
+   app's own catalog goes into the same `Assets.car` as the icon.
 3. The bundles are signed with `rcodesign`, with an Apple Distribution
    certificate and an App Store profile per bundle ID. The tool makes both
    through the API and keeps the certificate's key in the state folder. It
@@ -461,6 +481,7 @@ shows each build's answer and TestFlight state.
 - `lease`: [One session at a time acting on a device](https://github.com/dateo/xtools-mcp/blob/main/lease.go)
 - `asc`: [The App Store Connect tools](https://github.com/dateo/xtools-mcp/blob/main/asc_tools.go)
 - `assets`: [Uploading assets to App Store Connect](https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect)
+- `catalogs`: [Compiling asset catalogs in a built app](https://github.com/dateo/xtools-mcp/blob/main/catalogs.go)
 
 [^tools]: The MCP tools
 [^run]: Running commands and reading their output
@@ -471,3 +492,4 @@ shows each build's answer and TestFlight state.
 [^lease]: One session at a time acting on a device
 [^asc]: The App Store Connect tools
 [^assets]: Uploading assets to App Store Connect
+[^catalogs]: Compiling asset catalogs in a built app

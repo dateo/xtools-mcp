@@ -76,8 +76,13 @@ case "$1 $2" in
   printf '/src/App/View.swift:12:5: error: cannot find '"'"'foo'"'"' in scope\n'
   printf '/src/App/Model.swift:3:1: warning: unused variable\n'
   printf '\r[Signing] 10%%\r[Signing] 100%%\n'
-  [ "$FAKE_OK" = 1 ] && exit 0
+  if [ "$FAKE_OK" = 1 ]; then
+    rm -rf xtool/Example.app && mkdir -p xtool/Example.app
+    [ -n "$FAKE_CATALOG" ] && cp -R "$FAKE_CATALOG" xtool/Example.app/
+    exit 0
+  fi
   exit 1 ;;
+"install --udid") ls -R "$4" | grep -q xcassets && { echo "a raw catalog was installed"; exit 9; }; echo "Successfully installed!" ;;
 "auth status") echo "Logged in."; echo "someone@example.com (team ABC)" ;;
 "sdk status") echo "Installed at /home/x/.xtool/sdk (Xcode 26.1)" ;;
 "launch --udid") echo "Launching Example..." ;;
@@ -180,7 +185,8 @@ func TestRunInstallsAndLaunches(t *testing.T) {
 	c := calls(t, log)
 	for _, want := range []string{
 		"xtool devices --no-wait",
-		"xtool dev run --configuration release --udid 00008110-000A1B2C3D4E5F60",
+		"xtool dev build --configuration release",
+		"xtool install --udid 00008110-000A1B2C3D4E5F60 " + filepath.Join(cfg.Projects["app"].Path, "xtool", "Example.app"),
 		"ideviceinstaller -u 00008110-000A1B2C3D4E5F60 list",
 		"xtool launch --udid 00008110-000A1B2C3D4E5F60 XTL-ABCD1234.com.example.app",
 	} {

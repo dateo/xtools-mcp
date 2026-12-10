@@ -57,6 +57,9 @@ flowchart LR
   a fixed device service.[^tools]
 - **xtool** compiles a project with SwiftPM and the Darwin SDK, signs it
   with the account it is signed in with, installs it and launches it.
+  Between xtool's build and its install, xtools-mcp compiles the app's
+  asset catalogs into `Assets.car`, which xtool cannot do on Linux; see
+  [Use asset catalogs](how-to/asset-catalogs.md).
 - **idevicesyslog** and **ideviceinstaller** (libimobiledevice) read the
   device log and find the bundle ID xtool installed an app under.
 - **go-ios**, built into xtools-mcp, reaches the phone's services: with
