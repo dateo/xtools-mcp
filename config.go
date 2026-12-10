@@ -42,6 +42,9 @@ type Config struct {
 	// Installer is libimobiledevice's ideviceinstaller, to find the bundle
 	// ID xtool installed an app under (it prefixes "XTL-<id>.").
 	Installer string `json:"ideviceinstaller,omitempty"`
+	// Tesseract reads the text on the screen for find and tap_text
+	// (default "tesseract" on the PATH).
+	Tesseract string `json:"tesseract,omitempty"`
 	// UDID is the device to use when a call names none. Empty: the only
 	// connected device.
 	UDID string `json:"udid,omitempty"`
@@ -86,6 +89,13 @@ type DeviceControl struct {
 	// TunnelPort is the first local port for the tunnels (default 60105),
 	// one per device, on localhost.
 	TunnelPort int `json:"tunnel_port,omitempty"`
+	// LeaseSeconds is how long a session that acted on a device (tap,
+	// launch, run, ...) keeps it after its last action; other sessions
+	// get "in use" until then (default 300).
+	LeaseSeconds int `json:"lease_seconds,omitempty"`
+	// OCRLanguages are tesseract's languages for find and tap_text, such
+	// as "eng+deu" (default: eng and deu where installed).
+	OCRLanguages string `json:"ocr_languages,omitempty"`
 }
 
 type Project struct {
@@ -169,6 +179,9 @@ func (c *Config) normalize() error {
 	if c.Installer == "" {
 		c.Installer = "ideviceinstaller"
 	}
+	if c.Tesseract == "" {
+		c.Tesseract = "tesseract"
+	}
 	if c.StateDir == "" {
 		home, _ := os.UserHomeDir()
 		c.StateDir = filepath.Join(home, ".local", "state", "xtools-mcp")
@@ -185,6 +198,15 @@ func (c *Config) normalize() error {
 		}
 		if dc.TunnelPort < 1024 || dc.TunnelPort > 65000 {
 			return fmt.Errorf("config: device_control.tunnel_port must be 1024 to 65000")
+		}
+		if dc.LeaseSeconds == 0 {
+			dc.LeaseSeconds = 300
+		}
+		if dc.LeaseSeconds < 10 || dc.LeaseSeconds > 3600 {
+			return fmt.Errorf("config: device_control.lease_seconds must be 10 to 3600")
+		}
+		if !ocrLangs.MatchString(dc.OCRLanguages) {
+			return fmt.Errorf("config: device_control.ocr_languages: %q is not like eng+deu", dc.OCRLanguages)
 		}
 		for _, id := range dc.BundleIDs {
 			if !bundleIDPattern.MatchString(id) {
@@ -243,6 +265,7 @@ func (c *Config) normalize() error {
 var (
 	validName       = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 	bundleIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+	ocrLangs        = regexp.MustCompile(`^([a-z_]{3,16}(\+[a-z_]{3,16})*)?$`)
 )
 
 // ymlValue reads a top-level "key: value" from xtool.yml; enough for its

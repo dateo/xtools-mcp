@@ -59,6 +59,9 @@ const (
 type Server struct {
 	cfg   *Config
 	phone phone // nil: device control is off
+	// insp reads crash reports and app containers; it needs no device control.
+	insp   inspector
+	leases *leases
 	// screens are the screen sizes in pixels, per device, from the last
 	// screenshot: tap and swipe take coordinates in them.
 	screens sync.Map // udid -> image.Point
@@ -74,9 +77,13 @@ type Server struct {
 }
 
 func newServer(cfg *Config) *Server {
-	s := &Server{cfg: cfg, settle: 500 * time.Millisecond}
+	s := &Server{cfg: cfg, settle: 500 * time.Millisecond, leases: newLeases(5 * time.Minute)}
 	if cfg.DeviceControl != nil {
-		s.phone = newGoIOS(cfg.DeviceControl)
+		g := newGoIOS(cfg.DeviceControl)
+		s.phone, s.insp = g, g
+		s.leases = newLeases(time.Duration(cfg.DeviceControl.LeaseSeconds) * time.Second)
+	} else {
+		s.insp = newGoIOS(&DeviceControl{})
 	}
 	s.busy.Store("")
 	return s
@@ -89,6 +96,7 @@ func (s *Server) mcp(version string) *mcp.Server {
 			"If launch fails on a recent iOS, ask the user to start the app on the phone and read the logs. " +
 			"With device control on, screenshot shows the screen, tap, swipe and press_button act on it, set_pasteboard is the way to type, and launch and kill start and stop apps. Take a screenshot after each action to see its effect.",
 	})
+	s.leases.alive = connected(srv)
 	no := false
 	yes := true
 	mcp.AddTool(srv, &mcp.Tool{Name: "status", Description: "The configured projects, the connected devices, and whether xtool is set up (SDK, sign-in) and idevicesyslog/ideviceinstaller are there.",
@@ -115,6 +123,11 @@ func (s *Server) mcp(version string) *mcp.Server {
 			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.pressButton)
 		mcp.AddTool(srv, &mcp.Tool{Name: "set_pasteboard", Description: "Put text on the device's pasteboard, to paste into a field (long-press it, then tap Paste): the way to type.",
 			Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no}}, s.setPasteboard)
+		s.addOCRTools(srv)
+		mcp.AddTool(srv, &mcp.Tool{Name: "perf", Description: "Sample the CPU and memory of a project's running app for some seconds: averages, peaks, memory growth and a row per second.",
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.perf)
+		mcp.AddTool(srv, &mcp.Tool{Name: "release_device", Description: "Free the devices this session holds. A session that acts on a device (run, launch, kill, tap, swipe, press_button, set_pasteboard, tap_text, uninstall) holds it against other sessions until it has been idle a while; release it when done.",
+			Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no}}, s.releaseDevice)
 	}
 	mcp.AddTool(srv, &mcp.Tool{Name: "logs", Description: "Read the device log of a project's app process for some seconds (idevicesyslog), optionally launching the app first to catch its start.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.logs)
@@ -122,6 +135,7 @@ func (s *Server) mcp(version string) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.buildLog)
 	mcp.AddTool(srv, &mcp.Tool{Name: "uninstall", Description: "Remove a project's app from the device, with all its data (a pairing, keys). Needs confirm set to the project name.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: &yes, OpenWorldHint: &no}}, s.uninstall)
+	s.addInsightTools(srv)
 	if s.cfg.AppStoreConnect != nil {
 		s.addASCTools(srv)
 	}
@@ -241,6 +255,11 @@ func (s *Server) status(ctx context.Context, req *mcp.CallToolRequest, _ struct{
 		if d, ok := s.phone.(interface{ ddiStatus() string }); ok {
 			fmt.Fprintf(&b, "Developer disk image: %s\n", d.ddiStatus())
 		}
+		_, terr := exec.LookPath(s.cfg.Tesseract)
+		fmt.Fprintf(&b, "tesseract (find, tap_text): %v\n", terr == nil)
+		for udid, h := range s.leases.status() {
+			fmt.Fprintf(&b, "Device %s held by a session (%s) since its %s at %s\n", udid, orDash(h.client), h.what, h.last.Format("15:04:05"))
+		}
 	} else {
 		b.WriteString("Device control: off\n")
 	}
@@ -286,7 +305,7 @@ func (s *Server) runApp(ctx context.Context, req *mcp.CallToolRequest, in runIn)
 	if err != nil {
 		return nil, nil, err
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -324,7 +343,7 @@ func (s *Server) launch(ctx context.Context, req *mcp.CallToolRequest, in device
 	if err != nil {
 		return nil, nil, err
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -342,7 +361,7 @@ func (s *Server) launchAny(ctx context.Context, req *mcp.CallToolRequest, in lau
 	if in.BundleID != "" && !slices.Contains(s.cfg.DeviceControl.BundleIDs, in.BundleID) {
 		return nil, nil, fmt.Errorf("bundle_id %q is not allowed; allowed: %s (device_control.bundle_ids in the config)", in.BundleID, orDash(strings.Join(s.cfg.DeviceControl.BundleIDs, ", ")))
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -370,7 +389,7 @@ func (s *Server) killApp(ctx context.Context, req *mcp.CallToolRequest, in devic
 	if p.Process == "" {
 		return nil, nil, fmt.Errorf("project %q has no process name; set process in the config", in.Project)
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -454,7 +473,7 @@ func (s *Server) tap(ctx context.Context, req *mcp.CallToolRequest, in tapIn) (*
 	if in.HoldMS < 0 || in.HoldMS > 5000 {
 		return nil, nil, fmt.Errorf("hold_ms must be 0 to 5000")
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -485,7 +504,7 @@ func (s *Server) swipe(ctx context.Context, req *mcp.CallToolRequest, in swipeIn
 	if !ok {
 		return nil, nil, fmt.Errorf("edge must be top, bottom, left or right")
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -529,7 +548,7 @@ func (s *Server) pressButton(ctx context.Context, req *mcp.CallToolRequest, in p
 	if err != nil {
 		return nil, nil, err
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -546,7 +565,7 @@ func (s *Server) setPasteboard(ctx context.Context, req *mcp.CallToolRequest, in
 	if in.Text == "" || utf8.RuneCountInString(in.Text) > 4096 {
 		return nil, nil, fmt.Errorf("text must be 1 to 4096 characters")
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -695,7 +714,7 @@ func (s *Server) uninstall(ctx context.Context, req *mcp.CallToolRequest, in uni
 	if in.Confirm != in.Project {
 		return nil, nil, fmt.Errorf("set confirm to %q to remove the app and its data", in.Project)
 	}
-	udid, err := s.device(ctx, in.UDID)
+	udid, err := s.actOn(ctx, req, in.UDID)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -14,6 +14,18 @@ sources:
   - id: device
     resource: "https://github.com/dateo/xtools-mcp/blob/main/device.go"
     title: "Device control through go-ios"
+  - id: insight
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/insight.go"
+    title: "Crash reports, the app's files and its CPU and memory"
+  - id: crash
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/crash.go"
+    title: "Reading and symbolicating crash reports"
+  - id: ocr
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/ocr.go"
+    title: "Finding text on the screen"
+  - id: lease
+    resource: "https://github.com/dateo/xtools-mcp/blob/main/lease.go"
+    title: "One session at a time acting on a device"
   - id: asc
     resource: "https://github.com/dateo/xtools-mcp/blob/main/asc_tools.go"
     title: "The App Store Connect tools"
@@ -23,8 +35,8 @@ sources:
   - id: catalogs
     resource: "https://github.com/dateo/xtools-mcp/blob/main/catalogs.go"
     title: "Compiling asset catalogs in a built app"
-timestamp: "2026-12-10T12:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-10T12:00:00Z }
+timestamp: "2026-12-10T14:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T14:00:00Z }
 ---
 
 # Tools
@@ -47,6 +59,12 @@ default is the configured `udid`, else the only connected device.
 | `tap`, `swipe` | go-ios, CoreDevice digitizer (device control, iOS 27) | touches the screen |
 | `press_button` | go-ios, CoreDevice buttons (device control, iOS 27) | presses a button |
 | `set_pasteboard` | go-ios, pasteboard service (device control) | replaces the pasteboard |
+| `find` | a screenshot through `tesseract` (device control) | no |
+| `tap_text` | `find`, then a tap (device control, iOS 27) | touches the screen |
+| `perf` | go-ios, instruments sysmontap (device control) | no |
+| `release_device` | nothing on the phone (device control) | frees this session's devices |
+| `crashes` | go-ios, crash report services over usbmuxd | moves the phone's pending reports into its report folder |
+| `app_files` | go-ios, house_arrest over usbmuxd | no |
 | `appstore_status` | App Store Connect API (`app_store_connect` only) | no |
 | `testflight` | App Store Connect API | TestFlight groups and What to Test |
 | `appstore_listing` | App Store Connect API | the listing of a version in preparation |
@@ -187,6 +205,97 @@ ignores it.
 Only with device control. go-ios cannot type, so this is how to enter
 text: put it on the pasteboard, long-press the field with `tap` and
 `hold_ms`, then tap **Paste**. The server does not read the pasteboard.
+
+## find
+
+| Input | |
+| --- | --- |
+| `text` | optional: only lines that contain it, case and spacing ignored |
+| `udid` | optional |
+
+Only with device control, and with `tesseract` on the host.[^ocr] Takes a
+screenshot, reads its text and returns each line with its center and box
+in screenshot pixels, which `tap` takes. The languages are
+`device_control.ocr_languages`, else English and German where tesseract
+has them. The phone's accessibility service is no help here: on a real
+device it reports no element frames.
+
+## tap_text
+
+| Input | |
+| --- | --- |
+| `text` | required: the text to tap, as the screen shows it |
+| `index` | which match, from 1, when several lines match |
+| `hold_ms` | 0 to 5000; default a tap |
+| `udid` | optional |
+
+Only with device control, on iOS 27 or newer. Reads a fresh screenshot
+like `find` and taps the center of the matching line. A line that is the
+text exactly wins over lines that only contain it; otherwise several
+matches need `index`. With no match the call fails and lists what the
+screen shows.
+
+## perf
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `seconds` | 2 to 60, default 10 |
+| `udid` | optional |
+
+Only with device control. Samples the running app's process once a
+second through instruments and returns its CPU (100% is one core), its
+memory footprint at the start, the end and the peak, and a row per
+sample.[^insight] The app must run: `launch` it first.
+
+## release_device
+
+No input. Only with device control.[^lease] A session that acts on a
+device (`run`, `launch`, `kill`, `tap`, `swipe`, `press_button`,
+`set_pasteboard`, `tap_text`, `uninstall`) holds it; another session that
+tries to act on it gets an error naming the holder and when it is free.
+The hold ends `device_control.lease_seconds` (default 300) after the
+holder's last action, when the holder disconnects, or with this tool.
+Reading tools (`screenshot`, `find`, `logs`, `crashes`, `app_files`,
+`perf`) need no hold. `status` lists the holds.
+
+## crashes
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `count` | the newest 1 to 5 reports, default 1 |
+| `udid` | optional |
+
+Reads the crash reports whose name starts with the project's `process`.
+Needs only usbmuxd, not device control.[^crash] For each report it returns
+the exception, the termination reason, the runtime's messages (a Swift
+`fatalError` or a failed `precondition` with its file and line) and the
+crashed thread. Frames in the app's own binaries are named from the
+unstripped binary in the project's `.build` folder whose UUID matches the
+crash: with `dsymutil` and `llvm-symbolizer` on the host with function,
+file and line, else with the function from the symbol table. Swift names
+are demangled with `swift-demangle` where it is there. When no binary
+matches (the crash is from an older build), the names iOS wrote into the
+report stay, without file and line. Reports that are
+not iOS 15 JSON come back as text, cut at 16 KiB.
+
+## app_files
+
+| Input | |
+| --- | --- |
+| `project` | required |
+| `path` | a folder or file in the app's container; default `/` |
+| `offset` | the first byte to read of a file |
+| `udid` | optional |
+
+Reads the installed app's container: the whole of it for an app xtool
+installed (development signed), else only `Documents`. Needs only
+usbmuxd. A folder is listed; of a file up to 64 KiB are returned, as text
+when they are text, binary plists (such as
+`/Library/Preferences/<bundle ID>.plist`, the app's `UserDefaults`) as
+XML, other files as a hex preview. `..` cannot leave the container. It
+never writes.
 
 ## kill
 
@@ -366,6 +475,10 @@ shows each build's answer and TestFlight state.
 - `tools`: [The MCP tools](https://github.com/dateo/xtools-mcp/blob/main/tools.go)
 - `run`: [Running commands and reading their output](https://github.com/dateo/xtools-mcp/blob/main/run.go)
 - `device`: [Device control through go-ios](https://github.com/dateo/xtools-mcp/blob/main/device.go)
+- `insight`: [Crash reports, the app's files and its CPU and memory](https://github.com/dateo/xtools-mcp/blob/main/insight.go)
+- `crash`: [Reading and symbolicating crash reports](https://github.com/dateo/xtools-mcp/blob/main/crash.go)
+- `ocr`: [Finding text on the screen](https://github.com/dateo/xtools-mcp/blob/main/ocr.go)
+- `lease`: [One session at a time acting on a device](https://github.com/dateo/xtools-mcp/blob/main/lease.go)
 - `asc`: [The App Store Connect tools](https://github.com/dateo/xtools-mcp/blob/main/asc_tools.go)
 - `assets`: [Uploading assets to App Store Connect](https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect)
 - `catalogs`: [Compiling asset catalogs in a built app](https://github.com/dateo/xtools-mcp/blob/main/catalogs.go)
@@ -373,6 +486,10 @@ shows each build's answer and TestFlight state.
 [^tools]: The MCP tools
 [^run]: Running commands and reading their output
 [^device]: Device control through go-ios
+[^insight]: Crash reports, the app's files and its CPU and memory
+[^crash]: Reading and symbolicating crash reports
+[^ocr]: Finding text on the screen
+[^lease]: One session at a time acting on a device
 [^asc]: The App Store Connect tools
 [^assets]: Uploading assets to App Store Connect
 [^catalogs]: Compiling asset catalogs in a built app

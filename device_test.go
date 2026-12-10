@@ -42,8 +42,11 @@ import (
 
 // fakePhone records what the tools ask of the phone.
 type fakePhone struct {
-	calls []string
-	procs []process
+	calls   []string
+	procs   []process
+	samples []perfSample
+	crashes []crashFile
+	files   map[string][]byte // path -> content; a path ending in / is a folder
 }
 
 // screen is a 100×200 PNG.
@@ -110,7 +113,7 @@ func deviceServer(t *testing.T) (*mcp.ClientSession, *fakePhone, string) {
 		{42, "file:///private/var/containers/Bundle/Application/AB-CD/Example.app/Example"},
 		{43, "file:///private/var/containers/Bundle/Application/AB-CD/Example.app/PlugIns/ExampleWidget.appex/ExampleWidget"},
 	}}
-	s.phone = f
+	s.phone, s.insp = f, f
 	return connectServer(t, s), f, log
 }
 

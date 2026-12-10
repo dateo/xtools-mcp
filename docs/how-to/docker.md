@@ -14,15 +14,16 @@ sources:
   - id: main
     resource: "https://github.com/dateo/xtools-mcp/blob/main/main.go"
     title: "Flags and environment"
-timestamp: "2026-12-07T08:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T08:00:00Z }
+timestamp: "2026-12-10T14:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T14:00:00Z }
 ---
 
 # Run in Docker
 
 The image `ghcr.io/dateo/xtools-mcp` (linux/amd64 and linux/arm64)
-contains xtools-mcp, xtool, the Swift toolchain xtool needs, and
-libimobiledevice's tools.[^dockerfile] The host keeps only two things: the
+contains xtools-mcp, xtool, the Swift toolchain xtool needs,
+libimobiledevice's tools, tesseract (English and German) and LLVM 18 for
+naming crash frames.[^dockerfile] The host keeps only two things: the
 USB connection (usbmuxd) and the repositories. Everything else, the Apple
 sign-in and the iOS SDK included, lives in a Docker volume.
 
