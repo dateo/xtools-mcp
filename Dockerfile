@@ -57,10 +57,16 @@ COPY --from=build /usr/local/go /usr/local/go
 ENV PATH=$PATH:/usr/local/go/bin
 ARG RCODESIGN_VERSION=0.29.0
 ARG RCODESIGN_SHA256_x86_64=dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
-RUN set -eux; arch="$(uname -m)"; [ "$arch" = x86_64 ] || { echo "rcodesign: no pinned checksum for $arch" >&2; exit 1; }; \
+ARG RCODESIGN_SHA256_aarch64=4af92c87ddf52f5f2d1258a3b4e56c7dcb8f1b2468df744976c5f139e031961f
+RUN set -eux; arch="$(uname -m)"; \
+    case "$arch" in \
+      x86_64) sum="${RCODESIGN_SHA256_x86_64}" ;; \
+      aarch64) sum="${RCODESIGN_SHA256_aarch64}" ;; \
+      *) echo "rcodesign: no pinned checksum for $arch" >&2; exit 1 ;; \
+    esac; \
     n="apple-codesign-${RCODESIGN_VERSION}-${arch}-unknown-linux-musl"; \
     curl -fsSL -o /tmp/rcodesign.tgz "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign%2F${RCODESIGN_VERSION}/${n}.tar.gz"; \
-    echo "${RCODESIGN_SHA256_x86_64}  /tmp/rcodesign.tgz" | sha256sum -c -; \
+    echo "${sum}  /tmp/rcodesign.tgz" | sha256sum -c -; \
     tar -xzf /tmp/rcodesign.tgz -C /tmp; install -m 0755 "/tmp/${n}/rcodesign" /usr/local/bin/rcodesign; \
     install -D -m 0644 "/tmp/${n}/COPYING" /usr/share/doc/rcodesign/COPYING; rm -rf /tmp/rcodesign.tgz "/tmp/${n}"; \
     rcodesign --version; go version
