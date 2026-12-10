@@ -14,8 +14,8 @@ sources:
   - id: service
     resource: "https://github.com/dateo/xtools-mcp/blob/main/contrib/xtools-mcp.service"
     title: "The systemd user service"
-timestamp: "2026-12-07T10:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T10:00:00Z }
+timestamp: "2026-12-10T14:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T14:00:00Z }
 ---
 
 # Install on a host
@@ -75,10 +75,17 @@ read the device log (`idevicesyslog`) and list installed apps
 
 usbmuxd starts by itself when a phone is plugged in (through udev).
 
+Optional, for the tools that read the screen and crash reports: tesseract
+for `find` and `tap_text`, and LLVM for file and line in `crashes`
+(`swift-demangle` comes with Swift):
+
+    sudo apt-get install tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu llvm-18
+
 **Check:**
 
     usbmuxd --version
     command -v idevicesyslog ideviceinstaller
+    command -v tesseract /usr/lib/llvm-18/bin/llvm-symbolizer   # if you installed them
 
 ## Step 3: Connect and trust the iPhone
 

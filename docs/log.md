@@ -2,6 +2,11 @@
 
 ## 2026-12-10
 
+* **Update**: [Architecture](architecture.md) names go-ios, tesseract and
+  the LLVM tools, the device lease and the read-only app container;
+  [Troubleshooting](troubleshooting.md) covers a busy device, OCR, crash
+  frames without lines, `perf` without samples and a launch without a
+  process ID; the how-tos list tesseract and LLVM.
 * **Update**: `crashes` (crash reports, symbolicated from the last build),
   `app_files` (the app's container, read only), `perf` (CPU and memory),
   `find` and `tap_text` (text on the screen through tesseract), and

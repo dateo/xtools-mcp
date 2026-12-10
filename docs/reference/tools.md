@@ -32,8 +32,8 @@ sources:
   - id: assets
     resource: "https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect"
     title: "Uploading assets to App Store Connect"
-timestamp: "2026-12-10T12:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-10T12:00:00Z }
+timestamp: "2026-12-10T14:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T14:00:00Z }
 ---
 
 # Tools
@@ -257,7 +257,9 @@ crashed thread. Frames in the app's own binaries are named from the
 unstripped binary in the project's `.build` folder whose UUID matches the
 crash: with `dsymutil` and `llvm-symbolizer` on the host with function,
 file and line, else with the function from the symbol table. Swift names
-are demangled with `swift-demangle` where it is there. Reports that are
+are demangled with `swift-demangle` where it is there. When no binary
+matches (the crash is from an older build), the names iOS wrote into the
+report stay, without file and line. Reports that are
 not iOS 15 JSON come back as text, cut at 16 KiB.
 
 ## app_files
