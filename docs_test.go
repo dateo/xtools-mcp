@@ -3,7 +3,7 @@
  *
  * Project: xtools-mcp
  * Created: 2026-12-07
- * Updated: 2026-12-07
+ * Updated: 2026-12-10
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -32,8 +32,9 @@ import (
 
 // TestDocs keeps docs/ a clean Open Knowledge Format v0.2 bundle with the
 // dateo conventions: the required frontmatter, a one-sentence description,
-// a # Citations section naming every source, and relative links that
-// resolve.
+// a # Citations section naming every source, footnotes keyed to sources,
+// and relative links that resolve. The reserved files index.md and log.md
+// are checked by TestDocsIndex and TestDocsLog.
 func TestDocs(t *testing.T) {
 	types := map[string]bool{"Overview": true, "Architecture": true, "How-to": true, "Reference": true, "Runbook": true, "Tutorial": true, "Explanation": true}
 	status := map[string]bool{"draft": true, "stable": true, "deprecated": true}
@@ -75,7 +76,7 @@ func TestDocs(t *testing.T) {
 				t.Errorf("%s: link %s does not resolve", f, target)
 			}
 		}
-		if !strings.HasPrefix(f, "docs") {
+		if !strings.HasPrefix(f, "docs") || reserved(f) {
 			continue
 		}
 		parts := strings.SplitN(s, "\n---\n", 2)
@@ -108,6 +109,15 @@ func TestDocs(t *testing.T) {
 		if len(ids) > 0 && !strings.Contains(parts[1], "\n# Citations\n") {
 			t.Errorf("%s: sources but no # Citations", f)
 		}
+		known := map[string]bool{}
+		for _, id := range ids {
+			known[id[1]] = true
+		}
+		for _, m := range regexp.MustCompile(`\[\^([^\]]+)\]`).FindAllStringSubmatch(parts[1], -1) {
+			if !known[m[1]] {
+				t.Errorf("%s: footnote [^%s] names no source", f, m[1])
+			}
+		}
 		for _, id := range ids {
 			if !strings.Contains(parts[1], "- `"+id[1]+"`: [") {
 				t.Errorf("%s: # Citations does not link source %s", f, id[1])
@@ -116,5 +126,118 @@ func TestDocs(t *testing.T) {
 				t.Errorf("%s: no footnote for source %s", f, id[1])
 			}
 		}
+	}
+}
+
+// reserved are the file names OKF v0.2 §3.1 keeps from concepts.
+func reserved(p string) bool {
+	b := filepath.Base(p)
+	return b == "index.md" || b == "log.md"
+}
+
+// concepts maps each concept under docs/ (path relative to docs/) to its
+// frontmatter description.
+func concepts(t *testing.T) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	desc := regexp.MustCompile(`(?m)^description:\s*"?(.*?)"?$`)
+	_ = filepath.WalkDir("docs", func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") || reserved(p) {
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, _ := filepath.Rel("docs", p)
+		if m := desc.FindStringSubmatch(string(data)); m != nil {
+			out[filepath.ToSlash(rel)] = m[1]
+		}
+		return nil
+	})
+	return out
+}
+
+// TestDocsIndex holds docs/index.md to OKF v0.2 §8 and §12: only
+// okf_version as frontmatter, "# " sections of "* [Title](path) -
+// description" entries, and every concept listed once with the
+// description from its frontmatter.
+func TestDocsIndex(t *testing.T) {
+	data, err := os.ReadFile("docs/index.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(data)
+	const fm = "---\nokf_version: \"0.2\"\n---\n"
+	if !strings.HasPrefix(s, fm) {
+		t.Fatalf("index.md must start with %q", fm)
+	}
+	entry := regexp.MustCompile(`^\* \[([^\]]+)\]\(([^)]+)\) - (.+)$`)
+	want := concepts(t)
+	seen := map[string]bool{}
+	for i, line := range strings.Split(strings.TrimPrefix(s, fm), "\n") {
+		switch {
+		case line == "", strings.HasPrefix(line, "# "):
+		case entry.MatchString(line):
+			m := entry.FindStringSubmatch(line)
+			if m[2] == "log.md" {
+				continue
+			}
+			d, ok := want[m[2]]
+			switch {
+			case !ok:
+				t.Errorf("index.md: %s is not a concept", m[2])
+			case seen[m[2]]:
+				t.Errorf("index.md: %s listed twice", m[2])
+			case m[3] != d:
+				t.Errorf("index.md: %s: description %q, frontmatter has %q", m[2], m[3], d)
+			}
+			seen[m[2]] = true
+		default:
+			t.Errorf("index.md line %d is neither a heading nor an entry: %q", i+1, line)
+		}
+	}
+	for p := range want {
+		if !seen[p] {
+			t.Errorf("index.md does not list %s", p)
+		}
+	}
+}
+
+// TestDocsLog holds docs/log.md to OKF v0.2 §9: no frontmatter, one "# "
+// title, "## YYYY-MM-DD" headings newest first, and "* " entries under
+// them (continued on lines indented by two spaces).
+func TestDocsLog(t *testing.T) {
+	data, err := os.ReadFile("docs/log.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	if !strings.HasPrefix(lines[0], "# ") {
+		t.Fatalf("log.md must start with a # title, not %q", lines[0])
+	}
+	date := regexp.MustCompile(`^## (\d{4}-\d{2}-\d{2})$`)
+	last, entries := "", 0
+	for i, line := range lines[1:] {
+		switch {
+		case line == "":
+		case date.MatchString(line):
+			d := date.FindStringSubmatch(line)[1]
+			if last != "" && d >= last {
+				t.Errorf("log.md line %d: %s is not older than %s", i+2, d, last)
+			}
+			if last != "" && entries == 0 {
+				t.Errorf("log.md: %s has no entries", last)
+			}
+			last, entries = d, 0
+		case strings.HasPrefix(line, "* ") && last != "":
+			entries++
+		case strings.HasPrefix(line, "  ") && entries > 0:
+		default:
+			t.Errorf("log.md line %d is not a date heading or an entry: %q", i+2, line)
+		}
+	}
+	if last == "" || entries == 0 {
+		t.Error("log.md has no dated entries")
 	}
 }
