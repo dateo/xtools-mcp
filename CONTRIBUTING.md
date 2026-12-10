@@ -33,7 +33,10 @@ For anything larger than a small fix, open an issue first to discuss it.
 
 4. Update the documentation in `docs/` (Open Knowledge Format: keep the
    frontmatter, set `timestamp` and `generated.at`, list code you describe
-   under `sources` and cite it) and add a line to `docs/log.md`.
+   under `sources` and cite it). Add an entry to `docs/log.md` under
+   today's `## YYYY-MM-DD` heading, and list a new concept in
+   `docs/index.md` with its frontmatter description. `go test` checks
+   the bundle (`TestDocs`).
 5. Open a pull request against `main`. CI runs the checks and builds the
    container image; `main` only changes through pull requests.
 

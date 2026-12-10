@@ -1,43 +1,45 @@
----
-type: Reference
-title: "Change log of the documentation"
-description: "The changes to this documentation bundle, newest first."
-status: stable
-tags: [reference, history]
-timestamp: "2026-12-10T12:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-10T12:00:00Z }
----
-
 # Change log of the documentation
 
-- 2026-12-10: Asset catalogs: `build`, `run` and `appstore_upload` compile
+## 2026-12-10
+
+* **Update**: Asset catalogs: `build`, `run` and `appstore_upload` compile
   the `.xcassets` folders xtool copies into the app (image and color sets)
   into `Assets.car`, with a warning for each asset left out; `run` installs
-  with `xtool install` after `xtool dev build`. New how-to
-  [Use asset catalogs](how-to/asset-catalogs.md).
-- 2026-12-08: `testflight` creates groups (`new_group`, `testers`); internal
+  with `xtool install` after `xtool dev build`. New how-to [Use asset
+  catalogs](how-to/asset-catalogs.md).
+* **Update**: `index.md` and `log.md` follow OKF v0.2 §8 and §9: the index
+  lists every concept with its description and declares `okf_version`, the
+  log groups its entries under dates. The overview moved to [What xtools-mcp
+  is](overview.md).
+
+## 2026-12-08
+
+* **Update**: `testflight` creates groups (`new_group`, `testers`); internal
   groups it creates get every build, since Apple's API cannot add one build
   to an internal group. `appstore_status` lists group testers and users.
-- 2026-12-08: `export_compliance` records a build's export compliance
+* **Update**: `export_compliance` records a build's export compliance
   answers, which the person gives each time.
-- 2026-12-08: `appstore_upload` builds, signs for the App Store and
-  uploads a build; `app_store` and `pre_build` in a project's configuration.
-- 2026-12-08: App Store Connect: `appstore_status`, `testflight`,
+* **Update**: `appstore_upload` builds, signs for the App Store and uploads
+  a build; `app_store` and `pre_build` in a project's configuration.
+* **Update**: App Store Connect: `appstore_status`, `testflight`,
   `appstore_listing` and `appstore_screenshots`, with `app_store_connect` in
   the configuration or `XTOOLS_MCP_ASC_*` in the environment.
-- 2026-12-07: `tap`, `swipe` and `press_button` wait half a second before
+
+## 2026-12-07
+
+* **Update**: `tap`, `swipe` and `press_button` wait half a second before
   returning; device control needs the iOS disk image of the phone for input.
-- 2026-12-07: Input through go-ios: `tap`, `swipe`, `press_button` and
+* **Update**: Input through go-ios: `tap`, `swipe`, `press_button` and
   `set_pasteboard`; `screenshot` returns the screen's size.
-- 2026-12-07: Device control through go-ios: `screenshot`, `kill`, and
+* **Update**: Device control through go-ios: `screenshot`, `kill`, and
   `launch` through CoreDevice, with `device_control` in the configuration.
-- 2026-12-07: Troubleshooting: `zip` missing while packaging (the image
-  has zip and unzip from 0.1.2).
-- 2026-12-07: Troubleshooting: a sign-in or SDK lost in Docker (fixed in
-  the image by `CFFIXED_USER_HOME=/data`).
-- 2026-12-07: The how-tos in detail: every step with a check, the
-  Swift 6.4 and Xcode 27.1 that xtool 1.24 needs, the App Manager role for
-  API keys, systemd and firewall, compose files, updating, backing up and
-  removing. Launching on a recent iOS and app extensions corrected.
-- 2026-12-07: First bundle for v0.1.0 (overview, architecture, install,
+* **Update**: Troubleshooting: `zip` missing while packaging (the image has
+  zip and unzip from 0.1.2).
+* **Update**: Troubleshooting: a sign-in or SDK lost in Docker (fixed in the
+  image by `CFFIXED_USER_HOME=/data`).
+* **Update**: The how-tos in detail: every step with a check, the Swift 6.4
+  and Xcode 27.1 that xtool 1.24 needs, the App Manager role for API keys,
+  systemd and firewall, compose files, updating, backing up and removing.
+  Launching on a recent iOS and app extensions corrected.
+* **Creation**: First bundle for v0.1.0 (overview, architecture, install,
   Docker, sign-in, tools, configuration, troubleshooting).

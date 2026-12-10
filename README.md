@@ -57,7 +57,7 @@ Details in [Tools](docs/reference/tools.md).
 
 ## Documentation
 
-- [Overview](docs/index.md) and [architecture](docs/architecture.md)
+- [Overview](docs/overview.md), [index](docs/index.md) and [architecture](docs/architecture.md)
 - [Install on a host](docs/how-to/install.md) · [Run in Docker](docs/how-to/docker.md) · [Sign in to Apple](docs/how-to/sign-in.md) · [Use asset catalogs](docs/how-to/asset-catalogs.md)
 - [Tools](docs/reference/tools.md) · [Configuration](docs/reference/configuration.md) · [Troubleshooting](docs/troubleshooting.md)
 
