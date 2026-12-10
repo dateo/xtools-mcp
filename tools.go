@@ -302,7 +302,7 @@ func (s *Server) runApp(ctx context.Context, req *mcp.CallToolRequest, in runIn)
 	r := s.xtool(ctx, req, in.Project, p.Path, buildTimeout, "dev", "build", "--configuration", conf)
 	r, app, ok := s.catalogs(in.Project, p.Path, r)
 	if ok {
-		r = s.install(ctx, in.Project, p.Path, udid, app, r)
+		r = s.install(ctx, in.Project, p, udid, app, r)
 	} else if r.Err == nil && r.Exit == 0 {
 		r.Exit = 1 // built, but there is no app to install
 	}
@@ -374,22 +374,31 @@ func (s *Server) killApp(ctx context.Context, req *mcp.CallToolRequest, in devic
 	if err != nil {
 		return nil, nil, err
 	}
+	n, err := s.stopApp(ctx, udid, p.Process)
+	if err != nil {
+		return nil, nil, err
+	}
+	if n == 0 {
+		return text(p.Process + " is not running."), nil, nil
+	}
+	return text(fmt.Sprintf("Stopped %s (%d process(es)).", p.Process, n)), nil, nil
+}
+
+// stopApp kills the processes of the app named name and says how many.
+func (s *Server) stopApp(ctx context.Context, udid, name string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, deviceTimeout)
 	defer cancel()
 	ps, err := s.phone.processes(ctx, udid)
 	if err != nil {
-		return nil, nil, err
+		return 0, err
 	}
-	mine := appProcesses(ps, p.Process)
-	if len(mine) == 0 {
-		return text(p.Process + " is not running."), nil, nil
-	}
+	mine := appProcesses(ps, name)
 	for _, x := range mine {
 		if err := s.phone.kill(ctx, udid, x.PID); err != nil {
-			return nil, nil, fmt.Errorf("kill %s (process %d): %w", p.Process, x.PID, err)
+			return 0, fmt.Errorf("kill %s (process %d): %w", name, x.PID, err)
 		}
 	}
-	return text(fmt.Sprintf("Stopped %s (%d process(es)).", p.Process, len(mine))), nil, nil
+	return len(mine), nil
 }
 
 func (s *Server) screenshot(ctx context.Context, req *mcp.CallToolRequest, in screenshotIn) (*mcp.CallToolResult, any, error) {
@@ -776,11 +785,25 @@ func (s *Server) catalogs(project, dir string, r result) (result, string, bool) 
 }
 
 // install installs a built app with `xtool install` and adds its output to
-// the build's.
-func (s *Server) install(ctx context.Context, project, dir, udid, app string, r result) result {
-	ir := run(ctx, dir, installTimeout, nil, s.cfg.Xtool, "install", "--udid", udid, app)
+// the build's. iOS stages an update of a running app and finishes it only
+// when the app quits, so `xtool install` (and `xtool dev run`) waits at
+// "[Installing] 100%" until then: with device control the app is stopped
+// first.
+func (s *Server) install(ctx context.Context, project string, p *Project, udid, app string, r result) result {
+	if s.phone != nil && p.Process != "" {
+		switch n, err := s.stopApp(ctx, udid, p.Process); {
+		case err != nil:
+			r.Output += "\nCould not stop " + p.Process + " before installing (" + err.Error() + "): the install finishes only when it quits.\n"
+		case n > 0:
+			r.Output += "\nStopped " + p.Process + " before installing: iOS finishes an update only when the app is not running.\n"
+		}
+	}
+	ir := run(ctx, p.Path, installTimeout, nil, s.cfg.Xtool, "install", "--udid", udid, app)
 	r.Output += "\n$ xtool install --udid " + udid + " " + app + "\n" + ir.Output
 	r.Exit, r.Err, r.Duration = ir.Exit, ir.Err, r.Duration+ir.Duration
+	if ir.Err != nil && strings.Contains(ir.Output, "[Installing] 100%") {
+		r.Output += "\nThe install waited at \"Installing 100%\": iOS finishes it only when the app quits. Close " + p.Process + " on the phone (or turn on device control, so run stops it) and run again.\n"
+	}
 	s.saveLog(project, r.Output)
 	return r
 }

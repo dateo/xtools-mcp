@@ -106,6 +106,12 @@ app with `xtool install`, then launches it, and reports like `build`.
 is `xtool dev build` followed by the installer that `xtool install` runs,
 so `run` calls those two.[^catalogs] If the launch fails, the result says so; the app stays installed.
 
+iOS finishes an update of a running app only after the app quits. Until
+then `xtool install` (and `xtool dev run`) waits at "[Installing] 100%".
+With device control on, `run` stops the app before it installs. Without
+device control, close the app on the phone first. If the install times
+out at that point, the result says so.
+
 ## launch
 
 | Input | |
