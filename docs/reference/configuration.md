@@ -11,8 +11,8 @@ sources:
   - id: main
     resource: "https://github.com/dateo/xtools-mcp/blob/main/main.go"
     title: "Flags and environment"
-timestamp: "2026-12-08T10:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-08T10:00:00Z }
+timestamp: "2026-12-10T12:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T12:00:00Z }
 ---
 
 # Configuration
@@ -45,11 +45,14 @@ refused.[^config]
 | `xtool` | `xtool` | The xtool binary |
 | `idevicesyslog` | `idevicesyslog` | For `logs` |
 | `ideviceinstaller` | `ideviceinstaller` | To find the installed bundle ID |
+| `tesseract` | `tesseract` | For `find` and `tap_text` |
 | `state_dir` | `~/.local/state/xtools-mcp` | Where the output of the last build of each project is kept |
 
 ## Device control
 
-`device_control` turns on `screenshot` and `kill`, and makes `launch` use
+`device_control` turns on `screenshot`, `kill`, `tap`, `swipe`,
+`press_button`, `set_pasteboard`, `find`, `tap_text`, `perf` and
+`release_device`, and makes `launch` use
 the phone's CoreDevice services through
 [go-ios](https://github.com/danielpaulus/go-ios) instead of `xtool launch`.
 Without the key these tools are not offered.[^config]
@@ -67,6 +70,8 @@ Without the key these tools are not offered.[^config]
 | `device_control.ddi_dir` | `<state_dir>/ddi` | The developer disk image. A personalized image here (a `Restore` folder with `BuildManifest.plist`, up to two levels down) is mounted in place of any other; else an image already mounted is kept, else go-ios downloads one |
 | `device_control.state_dir` | `<state_dir>/go-ios` | go-ios' host identity |
 | `device_control.tunnel_port` | `60105` | First local port of the tunnels, one per device, on localhost |
+| `device_control.lease_seconds` | `300` | How long a session that acted on a device keeps it against other sessions after its last action, 10 to 3600 |
+| `device_control.ocr_languages` | `eng` and `deu` where installed | tesseract's languages for `find` and `tap_text`, such as `eng+deu` |
 
 `screenshot`, `launch` and `kill` work with the image go-ios downloads
 (from Xcode 15.4). `tap`, `swipe` and `press_button` need the image of

@@ -2,6 +2,16 @@
 
 ## 2026-12-10
 
+* **Update**: [Architecture](architecture.md) names go-ios, tesseract and
+  the LLVM tools, the device lease and the read-only app container;
+  [Troubleshooting](troubleshooting.md) covers a busy device, OCR, crash
+  frames without lines, `perf` without samples and a launch without a
+  process ID; the how-tos list tesseract and LLVM.
+* **Update**: `crashes` (crash reports, symbolicated from the last build),
+  `app_files` (the app's container, read only), `perf` (CPU and memory),
+  `find` and `tap_text` (text on the screen through tesseract), and
+  `release_device`: one session at a time acts on a device
+  (`device_control.lease_seconds`, `ocr_languages`, `tesseract`).
 * **Update**: `index.md` and `log.md` follow OKF v0.2 §8 and §9: the index
   lists every concept with its description and declares `okf_version`, the
   log groups its entries under dates. The overview moved to
