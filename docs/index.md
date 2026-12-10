@@ -1,35 +1,27 @@
 ---
-type: Overview
-title: "xtools-mcp documentation"
-description: "What xtools-mcp is, who it is for, and where each part of its documentation lives."
-status: stable
-tags: [overview, index]
-timestamp: "2026-12-07T07:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+okf_version: "0.2"
 ---
 
-# xtools-mcp documentation
+# Start here
 
-xtools-mcp is an MCP server that lets an AI agent build, install, launch
-and read the logs of [xtool](https://github.com/xtool-org/xtool) (SwiftPM)
-iOS apps on an iPhone attached to a Linux machine. It offers a few fixed
-tools for the projects you name in its configuration. The Apple account,
-the signing certificates and the USB connection stay on that machine.
+* [What xtools-mcp is](overview.md) - What xtools-mcp is, who it is for, and what stays on the machine the iPhone is attached to.
+* [Architecture](architecture.md) - How an agent's tool call becomes an xtool or libimobiledevice command on the host, and which boundaries keep the Apple account and the phone there.
 
-The documentation is a bundle of concepts in the
-[Open Knowledge Format v0.2](https://github.com/GoogleCloudPlatform/knowledge-catalog/blob/main/okf/SPEC.md):
-one Markdown file each, with YAML frontmatter.
+# How-to guides
 
-| Concept | Type | What it covers |
-| --- | --- | --- |
-| [Architecture](architecture.md) | Architecture | The components, the trust boundaries and what goes where |
-| [Install on a host](how-to/install.md) | How-to | The binary, the configuration, connecting an agent over stdio or HTTP |
-| [Run in Docker](how-to/docker.md) | How-to | The container image, a compose service and the one-time setup |
-| [Sign in to Apple](how-to/sign-in.md) | How-to | An App Store Connect API key or an Apple ID for signing |
-| [Tools](reference/tools.md) | Reference | Every MCP tool: its inputs, what it runs and what it returns |
-| [Configuration](reference/configuration.md) | Reference | The config file, the flags and the environment variables |
-| [Troubleshooting](troubleshooting.md) | Runbook | Symptoms, causes and fixes |
-| [Change log](log.md) | Reference | Changes to this bundle |
+* [Install on a host](how-to/install.md) - Set up a Linux machine with Swift, xtool, usbmuxd and an attached iPhone, install xtools-mcp, configure a project, connect an agent and check every step on the way.
+* [Run in Docker](how-to/docker.md) - Run xtools-mcp from its container image next to the host's usbmuxd, add it to a compose stack, do the one-time setup of the iOS SDK and the Apple sign-in, and check every step.
+* [Sign in to Apple](how-to/sign-in.md) - Choose between an App Store Connect API key and an Apple ID, create and store the key, sign xtool in, check it, and rotate or revoke the access later.
 
-Contributing, reporting bugs and reporting vulnerabilities are described in
-[CONTRIBUTING.md](../CONTRIBUTING.md) and [SECURITY.md](../SECURITY.md).
+# Reference
+
+* [Tools](reference/tools.md) - The MCP tools of xtools-mcp, their inputs, the commands they run and what they return.
+* [Configuration](reference/configuration.md) - The config file of xtools-mcp, its command-line flags and its environment variables.
+
+# Runbooks
+
+* [Troubleshooting](troubleshooting.md) - Symptoms of a failing build, install, launch or log read, their likely causes and what to do.
+
+# History
+
+* [Change log](log.md) - The changes to this documentation bundle, newest first.
