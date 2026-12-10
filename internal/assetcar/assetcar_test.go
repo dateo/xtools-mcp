@@ -23,7 +23,7 @@ func TestIconPixelsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := bgraPremultiplied(img)
+	want := bgraPremultiplied(img, 1024*4)
 	found := 0
 	for rest := car; ; {
 		i := bytes.Index(rest, []byte("MLEC"))

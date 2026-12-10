@@ -129,8 +129,20 @@ func (s *Server) appstoreUpload(ctx context.Context, req *mcp.CallToolRequest, i
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := addIcon(main); err != nil {
+	icon, err := addIcon(main)
+	if err != nil {
 		return nil, nil, fmt.Errorf("app icon: %w", err)
+	}
+	if err := main.save(); err != nil {
+		return nil, nil, err
+	}
+	catalogs, err := compileCatalogs(appDir, icon)
+	if err != nil {
+		return nil, nil, fmt.Errorf("asset catalogs: %w\n%s", err, catalogs)
+	}
+	// compileCatalogs may have set NSAccentColorName: read the plists again.
+	if bundles, err = appBundles(appDir); err != nil {
+		return nil, nil, err
 	}
 
 	id, err := c.distributionIdentity(ctx, filepath.Join(s.cfg.StateDir, "appstore"))
@@ -138,6 +150,7 @@ func (s *Server) appstoreUpload(ctx context.Context, req *mcp.CallToolRequest, i
 		return nil, nil, err
 	}
 	var b strings.Builder
+	b.WriteString(catalogs)
 	if id.Created {
 		fmt.Fprintf(&b, "Made the Apple Distribution certificate %s (team %s, until %s); its key is in the state folder.\n", id.CertID, id.Team, id.Expires.Format("2006-01-02"))
 	}

@@ -44,12 +44,14 @@ import (
 )
 
 const (
-	buildTimeout  = 45 * time.Minute
-	deviceTimeout = 2 * time.Minute
-	maxErrors     = 60
-	tailLines     = 60
-	maxLogSeconds = 120
-	maxLogBytes   = 64 << 10
+	buildTimeout = 45 * time.Minute
+	// installTimeout bounds `xtool install` after a build in run.
+	installTimeout = 15 * time.Minute
+	deviceTimeout  = 2 * time.Minute
+	maxErrors      = 60
+	tailLines      = 60
+	maxLogSeconds  = 120
+	maxLogBytes    = 64 << 10
 )
 
 // Server holds the configuration and allows one xtool job at a time: two
@@ -91,9 +93,9 @@ func (s *Server) mcp(version string) *mcp.Server {
 	yes := true
 	mcp.AddTool(srv, &mcp.Tool{Name: "status", Description: "The configured projects, the connected devices, and whether xtool is set up (SDK, sign-in) and idevicesyslog/ideviceinstaller are there.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}}, s.status)
-	mcp.AddTool(srv, &mcp.Tool{Name: "build", Description: "Compile a project with `xtool dev build` (no signing, no device). Returns the compiler errors and the end of the output; build_log has the rest.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "build", Description: "Compile a project with `xtool dev build` (no signing, no device), then compile the asset catalogs (*.xcassets) xtool copied into the app into Assets.car. Returns the compiler errors, what the catalogs lost, and the end of the output; build_log has the rest.",
 		Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no}}, s.build)
-	mcp.AddTool(srv, &mcp.Tool{Name: "run", Description: "Build, sign and install a project on the device with `xtool dev run`, then launch it. Signing uses the Apple ID xtool is signed in with on the host.",
+	mcp.AddTool(srv, &mcp.Tool{Name: "run", Description: "Build a project like build (`xtool dev build`, then its asset catalogs), sign and install it on the device with `xtool install`, then launch it. Signing uses the Apple ID xtool is signed in with on the host.",
 		Annotations: &mcp.ToolAnnotations{OpenWorldHint: &yes}}, s.runApp)
 	if s.phone == nil {
 		mcp.AddTool(srv, &mcp.Tool{Name: "launch", Description: "Launch a project's installed app on the device.",
@@ -271,6 +273,7 @@ func (s *Server) build(ctx context.Context, req *mcp.CallToolRequest, in buildIn
 	}
 	defer unlock()
 	r := s.xtool(ctx, req, in.Project, p.Path, buildTimeout, "dev", "build", "--configuration", conf)
+	r, _, _ = s.catalogs(in.Project, p.Path, r)
 	return s.report(in.Project, "build", r), nil, nil
 }
 
@@ -292,7 +295,17 @@ func (s *Server) runApp(ctx context.Context, req *mcp.CallToolRequest, in runIn)
 		return nil, nil, err
 	}
 	defer unlock()
-	r := s.xtool(ctx, req, in.Project, p.Path, buildTimeout, "dev", "run", "--configuration", conf, "--udid", udid)
+	// `xtool dev run` builds, signs and installs in one go, with no step in
+	// between to compile asset catalogs. It is `xtool dev build` and then
+	// the installer `xtool install` runs too (same IntegratedInstaller, same
+	// options), so run does those two with the catalogs between them.
+	r := s.xtool(ctx, req, in.Project, p.Path, buildTimeout, "dev", "build", "--configuration", conf)
+	r, app, ok := s.catalogs(in.Project, p.Path, r)
+	if ok {
+		r = s.install(ctx, in.Project, p.Path, udid, app, r)
+	} else if r.Err == nil && r.Exit == 0 {
+		r.Exit = 1 // built, but there is no app to install
+	}
 	res := s.report(in.Project, "run", r)
 	if r.Exit != 0 || r.Err != nil || in.NoLaunch {
 		return res, nil, nil
@@ -733,10 +746,49 @@ func (s *Server) xtool(ctx context.Context, req *mcp.CallToolRequest, project, d
 		r = run(ctx, dir, timeout, onLine, s.cfg.Xtool, args...)
 		r.Output = pre + r.Output
 	}
-	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err == nil {
-		_ = os.WriteFile(s.logPath(project), []byte(r.Output), 0o600)
-	}
+	s.saveLog(project, r.Output)
 	return r
+}
+
+// catalogs compiles the asset catalogs in the app a successful build left
+// (compileCatalogs) and adds what it did to the build's output and log. It
+// returns the app and whether the build is still good.
+func (s *Server) catalogs(project, dir string, r result) (result, string, bool) {
+	if r.Err != nil || r.Exit != 0 {
+		return r, "", false
+	}
+	app, err := builtApp(dir)
+	if err != nil {
+		r.Output += "\nwarning: asset catalogs not checked: " + err.Error() + "\n"
+		s.saveLog(project, r.Output)
+		return r, "", false
+	}
+	out, err := compileCatalogs(app, nil)
+	if out != "" {
+		r.Output += "\nAsset catalogs:\n" + out
+	}
+	if err != nil {
+		r.Output += "error: asset catalogs: " + err.Error() + "\n"
+		r.Exit = 1
+	}
+	s.saveLog(project, r.Output)
+	return r, app, err == nil
+}
+
+// install installs a built app with `xtool install` and adds its output to
+// the build's.
+func (s *Server) install(ctx context.Context, project, dir, udid, app string, r result) result {
+	ir := run(ctx, dir, installTimeout, nil, s.cfg.Xtool, "install", "--udid", udid, app)
+	r.Output += "\n$ xtool install --udid " + udid + " " + app + "\n" + ir.Output
+	r.Exit, r.Err, r.Duration = ir.Exit, ir.Err, r.Duration+ir.Duration
+	s.saveLog(project, r.Output)
+	return r
+}
+
+func (s *Server) saveLog(project, output string) {
+	if err := os.MkdirAll(s.cfg.StateDir, 0o700); err == nil {
+		_ = os.WriteFile(s.logPath(project), []byte(output), 0o600)
+	}
 }
 
 func (s *Server) logPath(project string) string {

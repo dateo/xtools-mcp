@@ -4,12 +4,17 @@ title: "Change log of the documentation"
 description: "The changes to this documentation bundle, newest first."
 status: stable
 tags: [reference, history]
-timestamp: "2026-12-08T10:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-08T10:00:00Z }
+timestamp: "2026-12-10T12:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T12:00:00Z }
 ---
 
 # Change log of the documentation
 
+- 2026-12-10: Asset catalogs: `build`, `run` and `appstore_upload` compile
+  the `.xcassets` folders xtool copies into the app (image and color sets)
+  into `Assets.car`, with a warning for each asset left out; `run` installs
+  with `xtool install` after `xtool dev build`. New how-to
+  [Use asset catalogs](how-to/asset-catalogs.md).
 - 2026-12-08: `testflight` creates groups (`new_group`, `testers`); internal
   groups it creates get every build, since Apple's API cannot add one build
   to an internal group. `appstore_status` lists group testers and users.

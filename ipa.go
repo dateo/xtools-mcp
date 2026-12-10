@@ -138,31 +138,29 @@ func xcodeOf(sdk string) (xcodeVersion, error) {
 const iconName = "AppIcon"
 
 // addIcon replaces xtool's loose icon (CFBundleIconFile) with what Xcode
-// makes from a single-size AppIcon set: Assets.car, the 120 and 152 pixel
-// PNGs, and CFBundleIcons with CFBundleIconName.
-func addIcon(app *bundle) error {
+// makes from a single-size AppIcon set: the 120 and 152 pixel PNGs and
+// CFBundleIcons with CFBundleIconName, in app.Info (not saved). It returns
+// the icon for the app's Assets.car, which compileCatalogs writes.
+func addIcon(app *bundle) (*assetcar.Icon, error) {
 	file, _ := app.Info["CFBundleIconFile"].(string)
 	if file == "" {
-		return fmt.Errorf("Info.plist has no CFBundleIconFile: set iconPath in xtool.yml")
+		return nil, fmt.Errorf("Info.plist has no CFBundleIconFile: set iconPath in xtool.yml")
 	}
 	if filepath.Ext(file) == "" {
 		file += ".png"
 	}
 	src := filepath.Join(app.Dir, filepath.Base(file))
-	if _, err := os.Stat(filepath.Join(app.Dir, "Assets.car")); err == nil {
-		return fmt.Errorf("the app already has an Assets.car")
-	}
 	f, err := os.Open(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	img, err := png.Decode(f)
 	f.Close()
 	if err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
-		return fmt.Errorf("%s is %dx%d; the App Store needs 1024x1024", file, b.Dx(), b.Dy())
+		return nil, fmt.Errorf("%s is %dx%d; the App Store needs 1024x1024", file, b.Dx(), b.Dy())
 	}
 
 	phone, pad := false, false
@@ -186,13 +184,7 @@ func addIcon(app *bundle) error {
 		idioms = append(idioms, assetcar.IdiomPad)
 	}
 	minOS, _ := app.Info["MinimumOSVersion"].(string)
-	car, err := assetcar.Write(assetcar.Icon{Name: iconName, FileName: iconName + ".png", Image: img, Idioms: idioms, DeploymentTarget: minOS, Platform: "ios"})
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(app.Dir, "Assets.car"), car, 0o644); err != nil {
-		return err
-	}
+	icon := &assetcar.Icon{Name: iconName, FileName: iconName + ".png", Image: img, Idioms: idioms, DeploymentTarget: minOS, Platform: "ios"}
 
 	// Xcode also writes the sizes the home screen used before iOS 11, and
 	// names them in CFBundleIconFiles.
@@ -210,10 +202,10 @@ func addIcon(app *bundle) error {
 	for _, l := range loose {
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, scale(img, l.px)); err != nil {
-			return err
+			return nil, err
 		}
 		if err := os.WriteFile(filepath.Join(app.Dir, l.name), buf.Bytes(), 0o644); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if phone {
@@ -223,7 +215,7 @@ func addIcon(app *bundle) error {
 		app.Info["CFBundleIcons~ipad"] = map[string]any{"CFBundlePrimaryIcon": map[string]any{"CFBundleIconFiles": []any{"AppIcon60x60", "AppIcon76x76"}, "CFBundleIconName": iconName}}
 	}
 	delete(app.Info, "CFBundleIconFile")
-	return os.Remove(src)
+	return icon, os.Remove(src)
 }
 
 // scale shrinks a square image to n x n by averaging the source pixels each

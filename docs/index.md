@@ -4,8 +4,8 @@ title: "xtools-mcp documentation"
 description: "What xtools-mcp is, who it is for, and where each part of its documentation lives."
 status: stable
 tags: [overview, index]
-timestamp: "2026-12-07T07:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-07T07:00:00Z }
+timestamp: "2026-12-10T12:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T12:00:00Z }
 ---
 
 # xtools-mcp documentation
@@ -26,6 +26,7 @@ one Markdown file each, with YAML frontmatter.
 | [Install on a host](how-to/install.md) | How-to | The binary, the configuration, connecting an agent over stdio or HTTP |
 | [Run in Docker](how-to/docker.md) | How-to | The container image, a compose service and the one-time setup |
 | [Sign in to Apple](how-to/sign-in.md) | How-to | An App Store Connect API key or an Apple ID for signing |
+| [Use asset catalogs](how-to/asset-catalogs.md) | How-to | Image and color sets from `.xcassets`, compiled into `Assets.car` |
 | [Tools](reference/tools.md) | Reference | Every MCP tool: its inputs, what it runs and what it returns |
 | [Configuration](reference/configuration.md) | Reference | The config file, the flags and the environment variables |
 | [Troubleshooting](troubleshooting.md) | Runbook | Symptoms, causes and fixes |

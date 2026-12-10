@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dateo/xtools-mcp/internal/assetcar"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"howett.net/plist"
 )
@@ -34,6 +35,9 @@ func writePlist(t *testing.T, path string, v any, format int) {
 	t.Helper()
 	data, err := plist.Marshal(v, format)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(path, data, 0o644); err != nil {
@@ -120,15 +124,22 @@ func TestAddIconWritesCatalogAndKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := addIcon(bs[0]); err != nil {
+	icon, err := addIcon(bs[0])
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := bs[0].save(); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := compileCatalogs(dir, icon); err != nil {
+		t.Fatal(err)
+	}
 	car, _ := os.ReadFile(filepath.Join(dir, "Assets.car"))
-	if !bytes.HasPrefix(car, []byte("BOMStore")) {
-		t.Errorf("Assets.car is not a BOM file")
+	if want, _ := assetcar.Write(*icon); !bytes.Equal(car, want) {
+		t.Errorf("Assets.car is not the icon catalog")
+	}
+	if _, err := compileCatalogs(dir, icon); err == nil || !strings.Contains(err.Error(), "already has an Assets.car") {
+		t.Errorf("a second icon catalog: %v", err)
 	}
 	for name, px := range map[string]int{"AppIcon60x60@2x.png": 120, "AppIcon76x76@2x~ipad.png": 152} {
 		f, err := os.Open(filepath.Join(dir, name))
