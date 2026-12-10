@@ -414,7 +414,7 @@ func TestDescribePayload(t *testing.T) {
 		map[string]interface{}{"Type": 7, "Processes": map[string]interface{}{"uint64{5}": []interface{}{1}}},
 		"x",
 	}})
-	if got != `[map{Processes,Type} Processes[uint64{5}]=[]interface {} string]` {
+	if got != `[map{Processes,Type=7} Processes[uint64{5}]=[]interface {} string]` {
 		t.Errorf("got %s", got)
 	}
 	if describePayload(nil) != "empty" {
@@ -431,6 +431,22 @@ func TestProcessSampleFromTapMessage(t *testing.T) {
 		t.Fatalf("%v %+v", ok, s)
 	}
 	if d := describePayload([]interface{}{msg}); !strings.HasPrefix(d, "tapmap{Processes}") {
+		t.Errorf("describe %s", d)
+	}
+}
+
+func TestProcessSampleFromBytes(t *testing.T) {
+	b, err := plist.Marshal([]interface{}{map[string]interface{}{
+		"Processes": map[string]interface{}{"9": []interface{}{9, 3.0}},
+	}}, plist.BinaryFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := processSample([]interface{}{b}, []string{"pid", "cpuUsage"}, 9)
+	if !ok || s.CPU != 3 {
+		t.Fatalf("%v %+v", ok, s)
+	}
+	if d := describePayload([]interface{}{[]byte("xyz")}); !strings.HasPrefix(d, "3 bytes 78797a (archive:") {
 		t.Errorf("describe %s", d)
 	}
 }

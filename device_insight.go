@@ -23,9 +23,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"howett.net/plist"
 	"io"
 	"os"
 	"path"
@@ -273,6 +275,12 @@ func describeMap(m map[string]interface{}) string {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
+	for i, k := range keys {
+		switch v := m[k].(type) {
+		case string, bool, int, int64, uint64, float64, uint32, int32:
+			keys[i] = fmt.Sprintf("%s=%v", k, v)
+		}
+	}
 	desc := "map{" + strings.Join(keys, ",") + "}"
 	if pr := reflect.ValueOf(m["Processes"]); pr.Kind() == reflect.Map && pr.Len() > 0 {
 		k := pr.MapKeys()[0]
@@ -315,6 +323,15 @@ func describePayload(payload []interface{}) string {
 			parts = append(parts, "["+strings.Join(inner, " ")+"]")
 		case nskeyedarchiver.DTActivityTraceTapMessage:
 			parts = append(parts, "tap"+describeMap(v.DTTapMessagePlist))
+		case []byte:
+			head := v[:min(len(v), 24)]
+			d, err := decodeBlob(v)
+			switch {
+			case err != nil:
+				parts = append(parts, fmt.Sprintf("%d bytes %x (%v)", len(v), head, err))
+			default:
+				parts = append(parts, fmt.Sprintf("%d bytes -> %s", len(v), describePayload([]interface{}{d})))
+			}
 		case string:
 			parts = append(parts, fmt.Sprintf("%q", v))
 		default:
@@ -376,6 +393,10 @@ func sampleMaps(p interface{}) []map[string]interface{} {
 		return []map[string]interface{}{v.DTTapMessagePlist}
 	case map[string]interface{}:
 		return []map[string]interface{}{v}
+	case []byte:
+		if d, err := decodeBlob(v); err == nil {
+			return sampleMaps(d)
+		}
 	case []interface{}:
 		var out []map[string]interface{}
 		for _, e := range v {
@@ -384,6 +405,30 @@ func sampleMaps(p interface{}) []map[string]interface{} {
 		return out
 	}
 	return nil
+}
+
+// decodeBlob decodes data a message carries as bytes: an NSKeyedArchiver
+// archive or a plain property list.
+func decodeBlob(b []byte) (interface{}, error) {
+	l, err := nskeyedarchiver.Unarchive(b)
+	if err == nil {
+		return l, nil
+	}
+	if !bytes.HasPrefix(b, []byte("bplist")) && !bytes.HasPrefix(b, []byte("<?xml")) {
+		return nil, fmt.Errorf("archive: %v", firstLine(err.Error()))
+	}
+	var v interface{}
+	if _, perr := plist.Unmarshal(b, &v); perr != nil {
+		return nil, fmt.Errorf("archive: %v; plist: %v", firstLine(err.Error()), perr)
+	}
+	return v, nil
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
 }
 
 func number(v interface{}) (float64, bool) {
