@@ -41,6 +41,7 @@ import (
 	"github.com/danielpaulus/go-ios/ios/crashreport"
 	dtx "github.com/danielpaulus/go-ios/ios/dtx_codec"
 	"github.com/danielpaulus/go-ios/ios/house_arrest"
+	"github.com/danielpaulus/go-ios/ios/nskeyedarchiver"
 )
 
 // What goIOS reads from the phone beyond the screen: crash reports and
@@ -266,6 +267,20 @@ func (g *goIOS) sample(ctx context.Context, udid string, pid int, d time.Duratio
 	}
 }
 
+func describeMap(m map[string]interface{}) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	desc := "map{" + strings.Join(keys, ",") + "}"
+	if pr := reflect.ValueOf(m["Processes"]); pr.Kind() == reflect.Map && pr.Len() > 0 {
+		k := pr.MapKeys()[0]
+		desc += fmt.Sprintf(" Processes[%v]=%T", k.Interface(), pr.MapIndex(k).Interface())
+	}
+	return desc
+}
+
 func attributeList(c *dtx.Channel, selector string) ([]interface{}, error) {
 	resp, err := c.MethodCall(selector)
 	if err != nil {
@@ -295,19 +310,11 @@ func describePayload(payload []interface{}) string {
 					inner = append(inner, fmt.Sprintf("%T", e))
 					continue
 				}
-				keys := make([]string, 0, len(m))
-				for k := range m {
-					keys = append(keys, k)
-				}
-				slices.Sort(keys)
-				desc := "map{" + strings.Join(keys, ",") + "}"
-				if pr := reflect.ValueOf(m["Processes"]); pr.Kind() == reflect.Map && pr.Len() > 0 {
-					k := pr.MapKeys()[0]
-					desc += fmt.Sprintf(" Processes[%v]=%T", k.Interface(), pr.MapIndex(k).Interface())
-				}
-				inner = append(inner, desc)
+				inner = append(inner, describeMap(m))
 			}
 			parts = append(parts, "["+strings.Join(inner, " ")+"]")
+		case nskeyedarchiver.DTActivityTraceTapMessage:
+			parts = append(parts, "tap"+describeMap(v.DTTapMessagePlist))
 		case string:
 			parts = append(parts, fmt.Sprintf("%q", v))
 		default:
@@ -327,12 +334,7 @@ func processSample(payload []interface{}, names []string, pid int) (perfSample, 
 	if len(payload) == 0 {
 		return perfSample{}, false
 	}
-	rows, _ := payload[0].([]interface{})
-	for _, r := range rows {
-		m, ok := r.(map[string]interface{})
-		if !ok {
-			continue
-		}
+	for _, m := range sampleMaps(payload[0]) {
 		procs := reflect.ValueOf(m["Processes"])
 		if procs.Kind() != reflect.Map {
 			continue
@@ -363,6 +365,25 @@ func processSample(payload []interface{}, names []string, pid int) (perfSample, 
 		}
 	}
 	return perfSample{}, false
+}
+
+// sampleMaps are the maps a sysmontap message carries: a list of maps,
+// or, on recent iOS, a DTSysmonTapMessage (go-ios decodes it as a
+// DTActivityTraceTapMessage) with the map in DTTapMessagePlist.
+func sampleMaps(p interface{}) []map[string]interface{} {
+	switch v := p.(type) {
+	case nskeyedarchiver.DTActivityTraceTapMessage:
+		return []map[string]interface{}{v.DTTapMessagePlist}
+	case map[string]interface{}:
+		return []map[string]interface{}{v}
+	case []interface{}:
+		var out []map[string]interface{}
+		for _, e := range v {
+			out = append(out, sampleMaps(e)...)
+		}
+		return out
+	}
+	return nil
 }
 
 func number(v interface{}) (float64, bool) {

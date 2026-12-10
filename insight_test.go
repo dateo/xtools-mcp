@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"github.com/danielpaulus/go-ios/ios/nskeyedarchiver"
 	"image"
 	"os"
 	"path"
@@ -418,5 +419,18 @@ func TestDescribePayload(t *testing.T) {
 	}
 	if describePayload(nil) != "empty" {
 		t.Error("nil payload")
+	}
+}
+
+func TestProcessSampleFromTapMessage(t *testing.T) {
+	msg := nskeyedarchiver.DTActivityTraceTapMessage{DTTapMessagePlist: map[string]interface{}{
+		"Processes": map[string]interface{}{"uint64{7}": []interface{}{uint64(7), 12.5, uint64(4096)}},
+	}}
+	s, ok := processSample([]interface{}{msg}, []string{"pid", "cpuUsage", "physFootprint"}, 7)
+	if !ok || s.CPU != 12.5 || s.Footprint != 4096 {
+		t.Fatalf("%v %+v", ok, s)
+	}
+	if d := describePayload([]interface{}{msg}); !strings.HasPrefix(d, "tapmap{Processes}") {
+		t.Errorf("describe %s", d)
 	}
 }
