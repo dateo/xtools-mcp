@@ -51,6 +51,12 @@ With Docker, see [Run in Docker](docs/how-to/docker.md); the image is
 | `logs` | The app's device log for 1 to 120 seconds |
 | `build_log` | Lines of the last build's full output |
 | `uninstall` | Remove the app and its data (needs confirmation) |
+| `crashes` | The app's newest crash reports, its own frames named from the last build |
+| `app_files` | Read the app's container: folders, files, `UserDefaults` plists |
+| `screenshot`, `tap`, `swipe`, `press_button`, `set_pasteboard`, `kill` | With device control: see and work the phone's screen |
+| `find`, `tap_text` | With device control: read the text on the screen, tap it by its text |
+| `perf` | With device control: the app's CPU and memory for some seconds |
+| `release_device` | With device control: let another agent's session act on the phone |
 | `appstore_status`, `testflight`, `appstore_listing`, `appstore_screenshots` | With an App Store Connect key: TestFlight groups and notes, the store listing and screenshots; submitting for review stays manual |
 
 Details in [Tools](docs/reference/tools.md).

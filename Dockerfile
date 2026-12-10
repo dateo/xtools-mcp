@@ -21,6 +21,7 @@ LABEL org.opencontainers.image.title="xtools-mcp" \
 ARG XTOOL_VERSION=1.24.0
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl squashfs-tools libimobiledevice-utils ideviceinstaller zip unzip make patch rsync \
+      tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu llvm-18 \
  && rm -rf /var/lib/apt/lists/*
 # Apple Root CA, which Linux CA bundles leave out: go-ios asks
 # gs.apple.com (signed by it) to personalize the developer disk image.
@@ -44,6 +45,11 @@ RUN set -eux; arch="$(uname -m)"; f=/tmp/xtool.AppImage; \
 # The programs xtool runs (Sources: .name("…")): a missing one fails the
 # build here, not a packaging step on the user's machine.
 RUN for t in swift zip unzip tar cp chmod idevicesyslog ideviceinstaller; do \
+      command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }; done
+# find and tap_text read the screen with tesseract; crashes names the app's
+# frames with llvm-18's dsymutil and llvm-symbolizer (versioned names only,
+# so the Swift toolchain's own llvm tools keep /usr/bin) and swift-demangle.
+RUN for t in tesseract swift-demangle /usr/lib/llvm-18/bin/dsymutil /usr/lib/llvm-18/bin/llvm-symbolizer; do \
       command -v "$t" >/dev/null || { echo "missing: $t" >&2; exit 1; }; done
 # Go and rcodesign: a project's pre_build may build Go code for iOS (cgo
 # with the SDK's clang), and appstore_upload signs for distribution.

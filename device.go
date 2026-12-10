@@ -59,6 +59,8 @@ type phone interface {
 	touch(ctx context.Context, udid string, path []hid.NormalizedPoint, d time.Duration, edge hid.Edge) error
 	press(ctx context.Context, udid string, b hid.Button) error
 	setPasteboard(ctx context.Context, udid, text string) error
+	// sample reads a process' CPU and memory about once a second for d.
+	sample(ctx context.Context, udid string, pid int, d time.Duration) ([]perfSample, error)
 }
 
 type process struct {

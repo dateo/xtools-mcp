@@ -4,12 +4,17 @@ title: "Change log of the documentation"
 description: "The changes to this documentation bundle, newest first."
 status: stable
 tags: [reference, history]
-timestamp: "2026-12-08T10:00:00Z"
-generated: { by: docs-agent/1, at: 2026-12-08T10:00:00Z }
+timestamp: "2026-12-10T12:00:00Z"
+generated: { by: docs-agent/1, at: 2026-12-10T12:00:00Z }
 ---
 
 # Change log of the documentation
 
+- 2026-12-10: `crashes` (crash reports, symbolicated from the last build),
+  `app_files` (the app's container, read only), `perf` (CPU and memory),
+  `find` and `tap_text` (text on the screen through tesseract), and
+  `release_device`: one session at a time acts on a device
+  (`device_control.lease_seconds`, `ocr_languages`, `tesseract`).
 - 2026-12-08: `testflight` creates groups (`new_group`, `testers`); internal
   groups it creates get every build, since Apple's API cannot add one build
   to an internal group. `appstore_status` lists group testers and users.
