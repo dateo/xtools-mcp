@@ -269,7 +269,7 @@ func TestProcessSample(t *testing.T) {
 	payload := []interface{}{[]interface{}{
 		map[string]interface{}{"Type": uint64(41)},
 		map[string]interface{}{"Processes": map[string]interface{}{
-			"1":  []interface{}{uint64(1), 0.5, uint64(1), uint64(2), uint64(3)},
+			"1":          []interface{}{uint64(1), 0.5, uint64(1), uint64(2), uint64(3)},
 			"uint64{42}": []interface{}{int64(42), 12.5, uint64(30e6), uint64(40e6), int32(7)},
 		}},
 	}}
