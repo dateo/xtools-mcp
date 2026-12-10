@@ -33,6 +33,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/danielpaulus/go-ios/ios"
@@ -264,6 +265,7 @@ func (g *goIOS) sample(ctx context.Context, udid string, pid int, d time.Duratio
 
 // processSample finds pid's row in a sysmontap message: payload[0] is a
 // list of maps; one has "Processes", pid -> values in the order of names.
+// go-ios decodes the pid keys as strings like "uint64{5912}".
 func processSample(payload []interface{}, names []string, pid int) (perfSample, bool) {
 	if len(payload) == 0 {
 		return perfSample{}, false
@@ -309,6 +311,8 @@ func processSample(payload []interface{}, names []string, pid int) (perfSample, 
 func number(v interface{}) (float64, bool) {
 	switch x := v.(type) {
 	case string:
+		// go-ios turns non-string dictionary keys into "uint64{5912}".
+		x = strings.TrimSuffix(strings.TrimPrefix(x, "uint64{"), "}")
 		f, err := strconv.ParseFloat(x, 64)
 		return f, err == nil
 	case nil:
