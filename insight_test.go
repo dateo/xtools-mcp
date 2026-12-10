@@ -407,3 +407,16 @@ func TestActingToolsTakeTheLease(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+func TestDescribePayload(t *testing.T) {
+	got := describePayload([]interface{}{[]interface{}{
+		map[string]interface{}{"Type": 7, "Processes": map[string]interface{}{"uint64{5}": []interface{}{1}}},
+		"x",
+	}})
+	if got != `[map{Processes,Type} Processes[uint64{5}]=[]interface {} string]` {
+		t.Errorf("got %s", got)
+	}
+	if describePayload(nil) != "empty" {
+		t.Error("nil payload")
+	}
+}

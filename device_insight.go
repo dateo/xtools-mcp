@@ -184,10 +184,6 @@ const (
 	sysmontapChannel   = "com.apple.instruments.server.services.sysmontap"
 )
 
-// perfAttrs are the per-process values sample asks sysmontap for, in
-// this order; the device may lack some.
-var perfAttrs = []string{"pid", "cpuUsage", "physFootprint", "memResidentSize", "threadCount"}
-
 type sampleDispatcher struct {
 	conn *dtx.Connection
 	ch   chan dtx.Message
@@ -216,18 +212,19 @@ func (g *goIOS) sample(ctx context.Context, udid string, pid int, d time.Duratio
 	conn.MessageDispatcher = disp
 
 	info := conn.RequestChannelIdentifier(deviceInfoChannel, sampleDispatcher{conn: conn, ch: make(chan dtx.Message, 1)})
-	resp, err := info.MethodCall("sysmonProcessAttributes")
-	if err != nil || len(resp.Payload) == 0 {
-		return nil, fmt.Errorf("instruments: process attributes: %v", err)
+	// The device's own attribute lists, as Xcode and go-ios send them: the
+	// values of a process come in the order of procAttrs.
+	procAttrs, err := attributeList(info, "sysmonProcessAttributes")
+	if err != nil {
+		return nil, err
 	}
-	have, _ := resp.Payload[0].([]interface{})
-	var attrs []interface{}
-	var names []string
-	for _, a := range perfAttrs {
-		if slices.Contains(have, interface{}(a)) {
-			attrs = append(attrs, a)
-			names = append(names, a)
-		}
+	sysAttrs, err := attributeList(info, "sysmonSystemAttributes")
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(procAttrs))
+	for i, a := range procAttrs {
+		names[i], _ = a.(string)
 	}
 	if !slices.Contains(names, "pid") {
 		return nil, fmt.Errorf("instruments: the device offers no pid attribute")
@@ -235,7 +232,7 @@ func (g *goIOS) sample(ctx context.Context, udid string, pid int, d time.Duratio
 	tap := conn.RequestChannelIdentifier(sysmontapChannel, disp)
 	if _, err := tap.MethodCall("setConfig:", map[string]interface{}{
 		"ur": 1000, "bm": 0, "cpuUsage": true, "physFootprint": true,
-		"sampleInterval": int64(time.Second), "procAttrs": attrs, "sysAttrs": []interface{}{},
+		"sampleInterval": 1000000000, "procAttrs": procAttrs, "sysAttrs": sysAttrs,
 	}); err != nil {
 		return nil, fmt.Errorf("instruments: sysmontap config: %w", err)
 	}
@@ -248,19 +245,79 @@ func (g *goIOS) sample(ctx context.Context, udid string, pid int, d time.Duratio
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	var out []perfSample
+	var seen []string // what came, for an error without samples
 	for {
 		select {
 		case <-ctx.Done():
 			return out, ctx.Err()
 		case <-timer.C:
+			if len(out) == 0 {
+				return nil, fmt.Errorf("instruments: no sample of process %d in %d message(s): %s", pid, len(seen), strings.Join(seen, "; "))
+			}
 			return out, nil
 		case m := <-disp.ch:
 			if s, ok := processSample(m.Payload, names, pid); ok {
 				s.At = time.Since(start).Round(100 * time.Millisecond)
 				out = append(out, s)
+			} else if len(seen) < 4 {
+				seen = append(seen, describePayload(m.Payload))
 			}
 		}
 	}
+}
+
+func attributeList(c *dtx.Channel, selector string) ([]interface{}, error) {
+	resp, err := c.MethodCall(selector)
+	if err != nil {
+		return nil, fmt.Errorf("instruments: %s: %w", selector, err)
+	}
+	if len(resp.Payload) == 0 {
+		return nil, fmt.Errorf("instruments: %s: empty answer", selector)
+	}
+	l, ok := resp.Payload[0].([]interface{})
+	if !ok {
+		return nil, fmt.Errorf("instruments: %s: got %T", selector, resp.Payload[0])
+	}
+	return l, nil
+}
+
+// describePayload says what a message holds, in a line: types, map keys,
+// and the type of a Processes key.
+func describePayload(payload []interface{}) string {
+	var parts []string
+	for _, p := range payload {
+		switch v := p.(type) {
+		case []interface{}:
+			var inner []string
+			for _, e := range v {
+				m, ok := e.(map[string]interface{})
+				if !ok {
+					inner = append(inner, fmt.Sprintf("%T", e))
+					continue
+				}
+				keys := make([]string, 0, len(m))
+				for k := range m {
+					keys = append(keys, k)
+				}
+				slices.Sort(keys)
+				desc := "map{" + strings.Join(keys, ",") + "}"
+				if pr := reflect.ValueOf(m["Processes"]); pr.Kind() == reflect.Map && pr.Len() > 0 {
+					k := pr.MapKeys()[0]
+					desc += fmt.Sprintf(" Processes[%v]=%T", k.Interface(), pr.MapIndex(k).Interface())
+				}
+				inner = append(inner, desc)
+			}
+			parts = append(parts, "["+strings.Join(inner, " ")+"]")
+		case string:
+			parts = append(parts, fmt.Sprintf("%q", v))
+		default:
+			parts = append(parts, fmt.Sprintf("%T", p))
+		}
+	}
+	if len(parts) == 0 {
+		return "empty"
+	}
+	return strings.Join(parts, " ")
 }
 
 // processSample finds pid's row in a sysmontap message: payload[0] is a
