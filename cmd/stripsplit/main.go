@@ -7,6 +7,11 @@
 // binary is then broken, and the install step's next strip crashes on it.
 // Either flag alone is fine, so stripsplit runs such a strip as two passes.
 // Every other call goes to llvm-objcopy unchanged.
+//
+// TODO: delete stripsplit (and its COPY lines in Dockerfile and
+// Dockerfile.local-xtool) once xtool 2.0.0-beta.3 is out, if a release
+// build of an app with extensions then succeeds without it. Upstream:
+// https://github.com/xtool-org/xtool/issues/497 (fixed by darwin-tools 1.3.0).
 package main
 
 import (
