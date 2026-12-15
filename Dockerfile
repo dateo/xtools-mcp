@@ -73,6 +73,7 @@ RUN set -eux; arch="$(uname -m)"; \
 COPY --from=build /xtools-mcp /usr/local/bin/xtools-mcp
 # In front of /usr/bin/llvm-objcopy: splits the strip -x -T that xtool
 # emulates with it and that breaks app extensions (cmd/stripsplit).
+# TODO: drop with xtool 2.0.0-beta.3 (xtool-org/xtool#497).
 COPY --from=build /stripsplit /usr/local/bin/llvm-objcopy
 COPY LICENSE /usr/share/doc/xtools-mcp/LICENSE
 
