@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/danielpaulus/go-ios v1.3.3-0.20261120090238-ce32daee2115
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	howett.net/plist v1.0.1
 )
 
